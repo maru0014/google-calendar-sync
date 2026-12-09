@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html>
+<head>
+<base target="_top">
+<style>
+  body { font: 13px/1.5 "Segoe UI", "Yu Gothic UI", "Hiragino Sans", sans-serif; color: #202124; margin: 0; padding: 4px 6px; }
+  label { display: block; font-weight: 600; margin: 12px 0 4px; }
+  .hint { color: #5f6368; font-size: 12px; font-weight: 400; }
+  input[type=text] { width: 100%; box-sizing: border-box; padding: 7px 8px; border: 1px solid #dadce0; border-radius: 4px; font: inherit; }
+  .check { display: flex; gap: 8px; align-items: flex-start; margin-top: 14px; }
+  .check input { margin-top: 3px; }
+  .buttons { display: flex; gap: 8px; justify-content: flex-end; margin-top: 18px; }
+  button { font: inherit; padding: 7px 16px; border-radius: 4px; border: 1px solid #dadce0; background: #fff; cursor: pointer; }
+  button.primary { background: #1a73e8; border-color: #1a73e8; color: #fff; }
+  button:disabled { opacity: .5; cursor: default; }
+  #status { margin-top: 14px; }
+  .banner { padding: 8px 10px; border-radius: 4px; margin-bottom: 8px; }
+  .banner.ok { background: #e6f4ea; color: #137333; }
+  .banner.ng { background: #fce8e6; color: #a50e0e; }
+  .banner.info { background: #e8f0fe; color: #174ea6; }
+  ul.results { list-style: none; padding: 0; margin: 0; }
+  ul.results li { display: grid; grid-template-columns: 22px 1fr; gap: 2px 6px; padding: 6px 0; border-top: 1px solid #f1f3f4; }
+  ul.results .icon { font-weight: 700; }
+  ul.results .ok .icon { color: #137333; } ul.results .ng .icon { color: #d93025; } ul.results .skip .icon { color: #80868b; }
+  ul.results .name { font-weight: 600; }
+  ul.results .msg { grid-column: 2; color: #3c4043; }
+  .meta { color: #5f6368; font-size: 12px; margin-top: 2px; }
+</style>
+</head>
+<body>
+  <div class="meta" id="meta">読み込み中…</div>
+
+  <label for="sourceId">A（同期元）のカレンダー ID
+    <div class="hint">予定を読むカレンダー。主カレンダーならメールアドレスです。</div>
+  </label>
+  <input type="text" id="sourceId" list="calendars" autocomplete="off" spellcheck="false">
+
+  <label for="targetId">B（同期先）のカレンダー ID
+    <div class="hint">「予定の変更」権限で共有された、同期専用のカレンダー。一覧にない場合は ID を貼り付けてください。</div>
+  </label>
+  <input type="text" id="targetId" list="calendars" autocomplete="off" spellcheck="false">
+  <datalist id="calendars"></datalist>
+
+  <div class="check">
+    <input type="checkbox" id="dryRun">
+    <label for="dryRun" style="margin:0">DRY_RUN（B に書き込まず、予定している操作をログに書くだけ）
+      <div class="hint">最初はオンのまま試し、ログを確かめてからオフにしてください。</div>
+    </label>
+  </div>
+
+  <div class="buttons">
+    <button type="button" id="btnCheck">確認だけ</button>
+    <button type="button" id="btnSave" class="primary">保存して確認</button>
+  </div>
+
+  <div id="status"></div>
+
+<script>
+  var $ = function (id) { return document.getElementById(id); };
+  var ICON = { ok: '✓', ng: '✗', skip: '–' };
+
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text; // カレンダー名などは他人が付けた文字列なので必ず textContent で入れる
+    return e;
+  }
+
+  function setBusy(busy, text) {
+    $('btnCheck').disabled = busy;
+    $('btnSave').disabled = busy;
+    if (busy) {
+      $('status').replaceChildren(el('div', 'banner info', text));
+    }
+  }
+
+  function formValues() {
+    return { sourceId: $('sourceId').value, targetId: $('targetId').value, dryRun: $('dryRun').checked };
+  }
+
+  function showError(err) {
+    setBusy(false);
+    $('status').replaceChildren(el('div', 'banner ng', 'エラー: ' + (err && err.message ? err.message : err)));
+  }
+
+  function showResult(res) {
+    setBusy(false);
+    var box = [];
+    if (res.errors && res.errors.length) {
+      var b = el('div', 'banner ng');
+      res.errors.forEach(function (m) { b.appendChild(el('div', '', m)); });
+      box.push(b);
+      $('status').replaceChildren.apply($('status'), box);
+      return;
+    }
+    var ng = res.results.filter(function (r) { return r.status === 'ng'; }).length;
+    var head = res.saved ? '保存しました。' : '保存していません（確認だけ）。';
+    if (ng) {
+      box.push(el('div', 'banner ng', head + ' 権限・設定に ' + ng + ' 件の問題があります。直すまで同期は動きません。'));
+    } else {
+      box.push(el('div', 'banner ok', head + ' 問題はありません。' + (res.saved ? '次にメニュー「同期 → トリガー設定」を実行してください。' : '')));
+    }
+    var ul = el('ul', 'results');
+    res.results.forEach(function (r) {
+      var li = el('li', r.status);
+      li.appendChild(el('span', 'icon', ICON[r.status] || '?'));
+      li.appendChild(el('span', 'name', r.name));
+      li.appendChild(el('span', 'msg', r.message));
+      ul.appendChild(li);
+    });
+    box.push(ul);
+    $('status').replaceChildren.apply($('status'), box);
+  }
+
+  function run(fnName, busyText) {
+    setBusy(true, busyText);
+    google.script.run
+      .withSuccessHandler(showResult)
+      .withFailureHandler(showError)[fnName](formValues());
+  }
+
+  $('btnCheck').addEventListener('click', function () { run('checkConnectionOnly', '確認しています…'); });
+  $('btnSave').addEventListener('click', function () { run('saveConnection', '保存して確認しています…'); });
+
+  setBusy(true, '設定を読み込んでいます…');
+  google.script.run
+    .withSuccessHandler(function (d) {
+      setBusy(false);
+      $('status').replaceChildren();
+      $('sourceId').value = d.sourceId;
+      $('targetId').value = d.targetId;
+      $('dryRun').checked = d.dryRun;
+      $('meta').textContent = '実行アカウント: ' + d.user + ' ／ スクリプトのタイムゾーン: ' + d.scriptTimeZone;
+      var list = $('calendars');
+      d.calendars.forEach(function (c) {
+        var o = document.createElement('option');
+        o.value = c.id;
+        o.label = c.summary + '（' + (d.roleLabel[c.role] || c.role) + '）';
+        list.appendChild(o);
+      });
+    })
+    .withFailureHandler(showError)
+    .getConnectionForm();
+</script>
+</body>
+</html>

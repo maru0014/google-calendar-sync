@@ -44,6 +44,7 @@ function menuResync() {
 function onOpen() {
   SpreadsheetApp.getUi()
     .createMenu('同期')
+    .addItem('接続設定…', 'showConnectionDialog')
     .addItem('全件再同期', 'menuResync')
     .addItem('トリガー設定', 'setupTriggers')
     .addSeparator()
@@ -72,7 +73,7 @@ function loadConfig_() {
   var sourceId = props.getProperty('SOURCE_CALENDAR_ID');
   var targetId = props.getProperty('TARGET_CALENDAR_ID');
   if (!sourceId || !targetId) {
-    throw new Error('スクリプトプロパティ SOURCE_CALENDAR_ID と TARGET_CALENDAR_ID を設定してください。');
+    throw new Error('A と B のカレンダーが設定されていません。メニュー「同期 → 接続設定…」で設定してください。');
   }
   if (sourceId === targetId) throw new Error('A と B に同じカレンダー ID が設定されています。');
   var s = readSettings_();

@@ -80,10 +80,9 @@ test('不正な行はエラーにして除く', () => {
   assert.match(errors[1], /^3 行目: 変換後タイトルが空/);
 });
 
-test('正規表現は先頭 500 文字だけに当てる', () => {
-  const { rules: r } = rules([[true, '正規表現', 'END$', '末尾']]);
-  assert.equal(g.applyRules('x'.repeat(10) + 'END', r, '予定あり'), '末尾');
-  assert.equal(g.applyRules('x'.repeat(600) + 'END', r, '予定あり'), '予定あり');
+test('#SKIP の正規表現は長いタイトルでも当たる', () => {
+  const { rules: r } = rules([[true, '正規表現', '私用$', '#SKIP']]);
+  assert.equal(g.applyRules('x'.repeat(2000) + '私用', r, '予定あり'), g.SKIP);
 });
 
 test('量指定子を入れ子にした正規表現は不正な行として除く', () => {

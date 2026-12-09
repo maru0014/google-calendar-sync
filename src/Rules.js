@@ -5,9 +5,9 @@
 
 var SKIP = '#SKIP';
 var RULE_METHODS = ['部分一致', '完全一致', '正規表現'];
-// A のタイトルには外部の人の招待の件名も入る。危険なパターンでも処理が長引かないよう、照合する長さを切る
-var REGEX_INPUT_MAX = 500;
-// JS の正規表現には時間制限がないので、破滅的なバックトラックの典型（量指定子を付けたグループの中にも量指定子）を拒む
+// JS の正規表現には時間制限がない。A のタイトルには外部の人の招待の件名も入るので、
+// 破滅的なバックトラックの典型（量指定子を付けたグループの中にも量指定子）を拒む。
+// 照合する文字列は切らない（切ると #SKIP の規則が長いタイトルで外れ、隠すはずの予定が B に出る）
 var NESTED_QUANTIFIER = /\([^()]*[+*}][^()]*\)\s*(?:[+*]|\{\d+,)/;
 
 /** 大文字小文字を区別しないときは、全角半角もそろえる（NFKC）。 */
@@ -69,7 +69,7 @@ function matchRule(r, title) {
   if (r.method === '完全一致') return norm(title, r.cs) === r.key ? r.output : null;
   if (r.method === '部分一致') return norm(title, r.cs).indexOf(r.key) >= 0 ? r.output : null;
   // フラグは i だけなので lastIndex の影響を受けない
-  var m = r.regex.exec(String(title).slice(0, REGEX_INPUT_MAX));
+  var m = r.regex.exec(String(title));
   if (!m) return null;
   return r.output.replace(/\$(\$|&|\d{1,2})/g, function (_, t) {
     if (t === '$') return '$';

@@ -40,6 +40,10 @@ function runOnce_(reason) {
   var cfg = loadConfig_();
   assertSameTimeZone_(cfg);
   var loaded = loadRules_(cfg);
+  if (loaded.errors.length > 0) {
+    // 不正な行を飛ばして続けると、#SKIP で隠すはずの予定が B に出るおそれがある。B に触らず止める
+    throw new Error('タイトル規則に不正な行があるため同期を止めました。\n' + loaded.errors.join('\n'));
+  }
   var win = window_(cfg);
   var src = listSource_(cfg, win);
   var dst = listTarget_(cfg, win);

@@ -43,8 +43,14 @@ function initSheets() {
 function setupTriggers() {
   initSheets();
   var cfg = loadConfig_();
-  assertSameTimeZone_(cfg);
-  probeWrite_(cfg);
+  var failed = checkConnection_(cfg).filter(function (r) { return r.status === 'ng'; });
+  if (failed.length) {
+    SpreadsheetApp.getUi().alert('トリガーを作れません',
+      '接続の確認で ' + failed.length + ' 件の問題がありました。メニュー「同期 → 接続設定…」で直してください。\n\n'
+      + failed.map(function (r) { return '✗ ' + r.name + ': ' + r.message; }).join('\n\n'),
+      SpreadsheetApp.getUi().ButtonSet.OK);
+    return;
+  }
   ScriptApp.getProjectTriggers().forEach(function (t) { ScriptApp.deleteTrigger(t); });
   ScriptApp.newTrigger('onCalendarUpdated')
     .forUserCalendar(cfg.sourceId).onEventUpdated().create();
@@ -63,25 +69,4 @@ function assertSameTimeZone_(cfg) {
     throw new Error('TZ 不一致: スクリプト=' + script + ' A=' + a + ' B=' + b
       + '。B のオーナーに B のタイムゾーンを合わせてもらってください。');
   }
-}
-
-/** B に書けるかを、テスト用の予定を作って消して確かめる。 */
-function probeWrite_(cfg) {
-  if (cfg.dryRun) return;
-  var start = new Date(Date.now() + 3600 * 1000);
-  var end = new Date(start.getTime() + 15 * 60 * 1000);
-  var ev;
-  try {
-    ev = Calendar.Events.insert({
-      summary: '[同期] 書き込み確認',
-      start: { dateTime: start.toISOString() },
-      end: { dateTime: end.toISOString() },
-      reminders: { useDefault: false, overrides: [] },
-      // 消し損ねても次の照合で消えるように目印を付ける（syncSrc がないので対応なしになる）
-      extendedProperties: { private: { syncOwner: cfg.owner } },
-    }, cfg.targetId, { sendUpdates: 'none' });
-  } catch (err) {
-    throw new Error('B に書き込めません。B を A のアカウントに「予定の変更」権限で共有してください。（' + err + '）');
-  }
-  Calendar.Events.remove(cfg.targetId, ev.id, { sendUpdates: 'none' });
 }

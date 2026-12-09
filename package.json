@@ -5,6 +5,6 @@
   "scripts": {
     "test": "node --test",
     "push": "clasp push",
-    "check": "node --check src/Main.js && node --check src/Sync.js && node --check src/CalendarApi.js && node --check src/Log.js && node --check src/Setup.js && node --check src/Rules.js && node --check src/Diff.js"
+    "check": "node -e \"for (const f of require('fs').readdirSync('src')) if (f.endsWith('.js')) require('child_process').execFileSync(process.execPath, ['--check', 'src/' + f], { stdio: 'inherit' })\""
   }
 }
