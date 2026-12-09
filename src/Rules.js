@@ -5,6 +5,10 @@
 
 var SKIP = '#SKIP';
 var RULE_METHODS = ['部分一致', '完全一致', '正規表現'];
+// A のタイトルには外部の人の招待の件名も入る。危険なパターンでも処理が長引かないよう、照合する長さを切る
+var REGEX_INPUT_MAX = 500;
+// JS の正規表現には時間制限がないので、破滅的なバックトラックの典型（量指定子を付けたグループの中にも量指定子）を拒む
+var NESTED_QUANTIFIER = /\([^()]*[+*}][^()]*\)\s*(?:[+*]|\{\d+,)/;
 
 /** 大文字小文字を区別しないときは、全角半角もそろえる（NFKC）。 */
 function norm(s, caseSensitive) {
@@ -34,6 +38,10 @@ function parseRules(rows, caseSensitive) {
     if (output.trim() === '') { errors.push(rowNo + ' 行目: 変換後タイトルが空です'); return; }
     var rule = { row: rowNo, method: method, output: output, cs: caseSensitive };
     if (method === '正規表現') {
+      if (NESTED_QUANTIFIER.test(pattern)) {
+        errors.push(rowNo + ' 行目: 量指定子の入れ子（例: (a+)+）は処理が止まるおそれがあるため使えません');
+        return;
+      }
       try {
         rule.regex = new RegExp(pattern, caseSensitive ? '' : 'i');
       } catch (err) {
@@ -60,7 +68,8 @@ function applyRules(title, rules, defaultTitle) {
 function matchRule(r, title) {
   if (r.method === '完全一致') return norm(title, r.cs) === r.key ? r.output : null;
   if (r.method === '部分一致') return norm(title, r.cs).indexOf(r.key) >= 0 ? r.output : null;
-  var m = r.regex.exec(title); // フラグは i だけなので lastIndex の影響を受けない
+  // フラグは i だけなので lastIndex の影響を受けない
+  var m = r.regex.exec(String(title).slice(0, REGEX_INPUT_MAX));
   if (!m) return null;
   return r.output.replace(/\$(\$|&|\d{1,2})/g, function (_, t) {
     if (t === '$') return '$';

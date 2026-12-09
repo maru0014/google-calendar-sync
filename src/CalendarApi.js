@@ -60,7 +60,7 @@ function applyOps_(cfg, ops) {
     try {
       withRetry_(function () { Calendar.Events.remove(B, id, opt); });
     } catch (err) {
-      if (!/deleted|not found/i.test(String(err))) throw err; // 410・404 は消えているので成功扱い
+      if (!isGone_(err)) throw err; // 410・404 は消えているので成功扱い
     }
     n.remove++;
   }
@@ -77,6 +77,18 @@ function applyOps_(cfg, ops) {
     n.insert++;
   }
   return { n: n, done: true };
+}
+
+/**
+ * 予定がすでに消えている（404・410）ことを示すエラーかどうか。
+ * HTTP ステータスが取れればそれだけで判定する。取れないときは、Calendar API が返す
+ * 決まった文面（"Resource has been deleted" と "Not Found"）がエラーの末尾にある場合に限る。
+ */
+function isGone_(err) {
+  var code = err && err.details && err.details.code;
+  if (typeof code === 'number') return code === 404 || code === 410;
+  var msg = String((err && err.message) || err).trim();
+  return /failed with error: (Resource has been deleted|Not Found)$/i.test(msg);
 }
 
 /** 一時的な失敗だけを指数バックオフで再試行する。quotaExceeded（1 日の上限）は再試行しない。 */

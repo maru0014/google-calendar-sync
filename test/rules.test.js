@@ -79,3 +79,21 @@ test('不正な行はエラーにして除く', () => {
   assert.match(errors[0], /^2 行目: 正規表現が不正/);
   assert.match(errors[1], /^3 行目: 変換後タイトルが空/);
 });
+
+test('正規表現は先頭 500 文字だけに当てる', () => {
+  const { rules: r } = rules([[true, '正規表現', 'END$', '末尾']]);
+  assert.equal(g.applyRules('x'.repeat(10) + 'END', r, '予定あり'), '末尾');
+  assert.equal(g.applyRules('x'.repeat(600) + 'END', r, '予定あり'), '予定あり');
+});
+
+test('量指定子を入れ子にした正規表現は不正な行として除く', () => {
+  const { rules: r, errors } = rules([
+    [true, '正規表現', '^(a+)+$', 'x'],
+    [true, '正規表現', '(\w*)*', 'x'],
+    [true, '正規表現', '(ab|cd+){2,}', 'x'],
+    [true, '正規表現', '^【(.+?)】', '$1'],
+  ]);
+  assert.equal(r.length, 1);
+  assert.equal(errors.length, 3);
+  assert.match(errors[0], /量指定子の入れ子/);
+});
