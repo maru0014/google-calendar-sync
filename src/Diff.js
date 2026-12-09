@@ -3,7 +3,7 @@
  * GAS とテスト（node の vm）の両方で読み込むため、GAS 固有の API は使わない。
  */
 
-var SKIP_TYPES = ['workingLocation', 'birthday', 'fromGmail'];
+const SKIP_TYPES = ['workingLocation', 'birthday', 'fromGmail'];
 
 /**
  * @param {Array<Object>} srcEvents A の予定（singleEvents=true で展開済み）
@@ -13,27 +13,27 @@ var SKIP_TYPES = ['workingLocation', 'birthday', 'fromGmail'];
  * @return {{insert: Array<Object>, update: Array<{id: string, body: Object}>, remove: Array<string>}}
  */
 function diff(srcEvents, dstEvents, rules, cfg) {
-  var want = new Map(); // A の eventId -> B の本文
-  srcEvents.forEach(function (e) {
-    if (!shouldCopy(e, cfg)) return;
-    var title = applyRules(e.summary || '', rules, cfg.defaultTitle);
-    if (title === SKIP) return;
-    want.set(e.id, toTarget(e, title, cfg.owner));
-  });
+  const dflt = { title: cfg.defaultTitle, colorId: cfg.defaultColorId || null };
+  const want = new Map(); // A の eventId -> B の本文
+  for (const e of srcEvents) {
+    if (!shouldCopy(e, cfg)) continue;
+    const { title, colorId } = resolveRule(e.summary || '', rules, dflt);
+    if (title === SKIP) continue;
+    want.set(e.id, toTarget(e, title, cfg.owner, colorId));
+  }
 
-  var ops = { insert: [], update: [], remove: [] };
-  var seen = new Set();
-  dstEvents.forEach(function (d) {
-    var priv = (d.extendedProperties && d.extendedProperties.private) || {};
-    var src = priv.syncSrc;
-    var w = src ? want.get(src) : undefined;
-    if (!w || seen.has(src)) { ops.remove.push(d.id); return; } // 対応なし・重複
+  const ops = { insert: [], update: [], remove: [] };
+  const seen = new Set();
+  for (const d of dstEvents) {
+    const src = d.extendedProperties?.private?.syncSrc;
+    const w = src ? want.get(src) : undefined;
+    if (!w || seen.has(src)) { ops.remove.push(d.id); continue; } // 対応なし・重複
     seen.add(src);
     if (!same(d, w)) ops.update.push({ id: d.id, body: w });
-  });
-  want.forEach(function (w, src) {
+  }
+  for (const [src, w] of want) {
     if (!seen.has(src)) ops.insert.push(w);
-  });
+  }
 
   // 余った削除と作成は組にして update にする（繰り返し予定の ID 変化で API 回数を減らす）
   while (ops.remove.length && ops.insert.length) {
@@ -45,17 +45,18 @@ function diff(srcEvents, dstEvents, rules, cfg) {
 function shouldCopy(e, cfg) {
   if (e.status === 'cancelled') return false;
   // 「予定なし」の除外は時刻つきの予定だけ。画面で作る終日予定は既定で transparent のため
-  if (e.start && e.start.dateTime && e.transparency === 'transparent') return false;
-  if (SKIP_TYPES.indexOf(e.eventType) >= 0) return false;
+  if (e.start?.dateTime && e.transparency === 'transparent') return false;
+  if (SKIP_TYPES.includes(e.eventType)) return false;
   if (!cfg.copyOof && e.eventType === 'outOfOffice') return false;
   if (!cfg.copyFocus && e.eventType === 'focusTime') return false;
-  var me = (e.attendees || []).filter(function (a) { return a.self; })[0];
+  const me = (e.attendees || []).find((a) => a.self);
   if (me && me.responseStatus === 'declined') return false;
   if (me && !cfg.copyTentative && me.responseStatus !== 'accepted') return false;
   return true; // 参加者なし・自分が主催の予定は転記する
 }
 
-function toTarget(e, title, owner) {
+function toTarget(e, title, owner, colorId) {
+  // description・location・attendees・conferenceData・attachments は送らない
   return {
     summary: title,
     start: timeOf_(e.start),
@@ -63,24 +64,25 @@ function toTarget(e, title, owner) {
     transparency: 'opaque',
     reminders: { useDefault: false, overrides: [] },
     extendedProperties: { private: { syncSrc: e.id, syncOwner: owner } },
-  }; // description・location・attendees・conferenceData・attachments は送らない
+    // 付けないとカレンダーの色。update は全体を置き換えるので外れる
+    ...(colorId ? { colorId } : {}),
+  };
 }
 
 /** 終日は {date}、時刻つきは {dateTime, timeZone} だけを写す。終日の end は翌日（排他的）のまま。 */
 function timeOf_(t) {
   if (t.date) return { date: t.date };
-  var out = { dateTime: t.dateTime };
-  if (t.timeZone) out.timeZone = t.timeZone;
-  return out;
+  return t.timeZone ? { dateTime: t.dateTime, timeZone: t.timeZone } : { dateTime: t.dateTime };
 }
 
 function timeKey_(t) {
-  return t.date ? 'D' + t.date : 'T' + Date.parse(t.dateTime);
+  return t.date ? `D${t.date}` : `T${Date.parse(t.dateTime)}`;
 }
 
-/** タイトル・開始・終了だけを比べる。時刻は絶対時刻で比べ、表記の違い（+09:00 と Z）を無視する。 */
+/** タイトル・色・開始・終了だけを比べる。時刻は絶対時刻で比べ、表記の違い（+09:00 と Z）を無視する。 */
 function same(d, w) {
   return (d.summary || '') === w.summary
+    && (d.colorId || '') === (w.colorId || '')
     && timeKey_(d.start) === timeKey_(w.start)
     && timeKey_(d.end) === timeKey_(w.end);
 }

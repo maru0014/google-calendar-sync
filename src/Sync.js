@@ -2,8 +2,8 @@
  * 照合の本体。同時に動く照合は 1 つだけにする。
  */
 
-var START_ = 0;
-var TIME_BUDGET_MS = 5 * 60 * 1000;
+const TIME_BUDGET_MS = 5 * 60 * 1000;
+let START_ = 0;
 
 function timeUp_() {
   return Date.now() - START_ > TIME_BUDGET_MS;
@@ -15,13 +15,13 @@ function timeUp_() {
  */
 function syncAll(reason) {
   START_ = Date.now();
-  var props = PropertiesService.getScriptProperties();
-  var lock = LockService.getScriptLock();
+  const props = PropertiesService.getScriptProperties();
+  const lock = LockService.getScriptLock();
   if (!lock.tryLock(1000)) {
     props.setProperty('RERUN', '1');
     return false;
   }
-  var done = true;
+  let done = true;
   try {
     do {
       props.deleteProperty('RERUN');
@@ -37,35 +37,33 @@ function syncAll(reason) {
 
 /** 1 回分の照合。最後まで終えたら true、時間切れで打ち切ったら false。 */
 function runOnce_(reason) {
-  var cfg = loadConfig_();
+  const cfg = loadConfig_();
   assertSameTimeZone_(cfg);
-  var loaded = loadRules_(cfg);
-  if (loaded.errors.length > 0) {
+  const { rules, errors } = loadRules_(cfg);
+  if (errors.length > 0) {
     // 不正な行を飛ばして続けると、#SKIP で隠すはずの予定が B に出るおそれがある。B に触らず止める
-    throw new Error('タイトル規則に不正な行があるため同期を止めました。\n' + loaded.errors.join('\n'));
+    throw new Error(`タイトル規則に不正な行があるため同期を止めました。\n${errors.join('\n')}`);
   }
-  var win = window_(cfg);
-  var src = listSource_(cfg, win);
-  var dst = listTarget_(cfg, win);
-  var ops = diff(src, dst, loaded.rules, cfg);
+  const win = window_(cfg);
+  const ops = diff(listSource_(cfg, win), listTarget_(cfg, win), rules, cfg);
 
   if (cfg.dryRun) {
     writeLog_({
-      reason: reason + ' (DRY_RUN)',
+      reason: `${reason} (DRY_RUN)`,
       n: { insert: ops.insert.length, update: ops.update.length, remove: ops.remove.length },
       done: true,
-      errors: loaded.errors,
+      errors,
       detail: describeOps_(ops),
     });
     return true;
   }
 
-  var res = applyOps_(cfg, ops);
-  var total = res.n.insert + res.n.update + res.n.remove;
-  if (total > 0 || loaded.errors.length > 0 || !res.done || cfg.logZero) {
-    writeLog_({ reason: reason, n: res.n, done: res.done, errors: loaded.errors });
+  const { n, done } = applyOps_(cfg, ops);
+  const total = n.insert + n.update + n.remove;
+  if (total > 0 || !done || cfg.logZero) {
+    writeLog_({ reason, n, done, errors });
   }
-  return res.done;
+  return done;
 }
 
 function scheduleResync_() {
@@ -74,19 +72,16 @@ function scheduleResync_() {
 }
 
 function deleteTriggersOf_(handler) {
-  ScriptApp.getProjectTriggers().forEach(function (t) {
+  for (const t of ScriptApp.getProjectTriggers()) {
     if (t.getHandlerFunction() === handler) ScriptApp.deleteTrigger(t);
-  });
+  }
 }
 
 function describeOps_(ops) {
-  var fmt = function (b) {
-    var s = b.start.date || b.start.dateTime;
-    return s + ' ' + b.summary;
-  };
+  const fmt = (b) => `${b.start.date || b.start.dateTime} ${b.summary}`;
   return JSON.stringify({
     insert: ops.insert.map(fmt),
-    update: ops.update.map(function (u) { return u.id + ' -> ' + fmt(u.body); }),
+    update: ops.update.map((u) => `${u.id} -> ${fmt(u.body)}`),
     remove: ops.remove,
   });
 }

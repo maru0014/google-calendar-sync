@@ -28,7 +28,7 @@
 </style>
 </head>
 <body>
-  <div class="meta" id="meta">読み込み中…</div>
+  <div class="meta" id="meta"></div>
 
   <label for="sourceId">A（同期元）のカレンダー ID
     <div class="hint">予定を読むカレンダー。主カレンダーならメールアドレスです。</div>
@@ -56,11 +56,11 @@
   <div id="status"></div>
 
 <script>
-  var $ = function (id) { return document.getElementById(id); };
-  var ICON = { ok: '✓', ng: '✗', skip: '–' };
+  const $ = (id) => document.getElementById(id);
+  const ICON = { ok: '✓', ng: '✗', skip: '–' };
 
   function el(tag, cls, text) {
-    var e = document.createElement(tag);
+    const e = document.createElement(tag);
     if (cls) e.className = cls;
     if (text != null) e.textContent = text; // カレンダー名などは他人が付けた文字列なので必ず textContent で入れる
     return e;
@@ -69,47 +69,36 @@
   function setBusy(busy, text) {
     $('btnCheck').disabled = busy;
     $('btnSave').disabled = busy;
-    if (busy) {
-      $('status').replaceChildren(el('div', 'banner info', text));
-    }
+    if (busy) $('status').replaceChildren(el('div', 'banner info', text));
   }
 
-  function formValues() {
-    return { sourceId: $('sourceId').value, targetId: $('targetId').value, dryRun: $('dryRun').checked };
-  }
+  const formValues = () => ({ sourceId: $('sourceId').value, targetId: $('targetId').value, dryRun: $('dryRun').checked });
 
   function showError(err) {
     setBusy(false);
-    $('status').replaceChildren(el('div', 'banner ng', 'エラー: ' + (err && err.message ? err.message : err)));
+    $('status').replaceChildren(el('div', 'banner ng', `エラー: ${err?.message ?? err}`));
   }
 
   function showResult(res) {
     setBusy(false);
-    var box = [];
-    if (res.errors && res.errors.length) {
-      var b = el('div', 'banner ng');
-      res.errors.forEach(function (m) { b.appendChild(el('div', '', m)); });
-      box.push(b);
-      $('status').replaceChildren.apply($('status'), box);
+    if (res.errors?.length) {
+      const b = el('div', 'banner ng');
+      for (const m of res.errors) b.appendChild(el('div', '', m));
+      $('status').replaceChildren(b);
       return;
     }
-    var ng = res.results.filter(function (r) { return r.status === 'ng'; }).length;
-    var head = res.saved ? '保存しました。' : '保存していません（確認だけ）。';
-    if (ng) {
-      box.push(el('div', 'banner ng', head + ' 権限・設定に ' + ng + ' 件の問題があります。直すまで同期は動きません。'));
-    } else {
-      box.push(el('div', 'banner ok', head + ' 問題はありません。' + (res.saved ? '次にメニュー「同期 → トリガー設定」を実行してください。' : '')));
-    }
-    var ul = el('ul', 'results');
-    res.results.forEach(function (r) {
-      var li = el('li', r.status);
-      li.appendChild(el('span', 'icon', ICON[r.status] || '?'));
-      li.appendChild(el('span', 'name', r.name));
-      li.appendChild(el('span', 'msg', r.message));
+    const ng = res.results.filter((r) => r.status === 'ng').length;
+    const head = res.saved ? '保存しました。' : '保存していません（確認だけ）。';
+    const banner = ng
+      ? el('div', 'banner ng', `${head} 権限・設定に ${ng} 件の問題があります。直すまで同期は動きません。`)
+      : el('div', 'banner ok', `${head} 問題はありません。${res.saved ? '次にメニュー「同期 → トリガー設定」を実行してください。' : ''}`);
+    const ul = el('ul', 'results');
+    for (const r of res.results) {
+      const li = el('li', r.status);
+      li.append(el('span', 'icon', ICON[r.status] || '?'), el('span', 'name', r.name), el('span', 'msg', r.message));
       ul.appendChild(li);
-    });
-    box.push(ul);
-    $('status').replaceChildren.apply($('status'), box);
+    }
+    $('status').replaceChildren(banner, ul);
   }
 
   function run(fnName, busyText) {
@@ -119,27 +108,48 @@
       .withFailureHandler(showError)[fnName](formValues());
   }
 
-  $('btnCheck').addEventListener('click', function () { run('checkConnectionOnly', '確認しています…'); });
-  $('btnSave').addEventListener('click', function () { run('saveConnection', '保存して確認しています…'); });
+  $('btnCheck').addEventListener('click', () => run('checkConnectionOnly', '確認しています…'));
+  $('btnSave').addEventListener('click', () => run('saveConnection', '保存して確認しています…'));
 
+  function fillForm(d) {
+    $('sourceId').value = d.sourceId;
+    $('targetId').value = d.targetId;
+    $('dryRun').checked = d.dryRun;
+    $('meta').textContent = `スクリプトのタイムゾーン: ${d.scriptTimeZone}`;
+    const list = $('calendars');
+    for (const c of d.calendars) {
+      const o = document.createElement('option');
+      o.value = c.id;
+      o.label = `${c.summary}（${d.roleLabel[c.role] || c.role}）`;
+      list.appendChild(o);
+    }
+    $('status').replaceChildren(...(d.warnings || []).map((m) => el('div', 'banner info', m)));
+  }
+
+  function loadFailed(err) {
+    $('meta').textContent = '保存済みの設定を読み込めませんでした。入力し直して保存できます。';
+    showError(err);
+  }
+
+  let loaded = false;
   setBusy(true, '設定を読み込んでいます…');
+  setTimeout(() => {
+    if (!loaded) loadFailed('30 秒たっても応答がありません。ダイアログを閉じて開き直してください。複数の Google アカウントに同時にログインしているときは、スクリプトの持ち主のアカウントだけでログインしたウィンドウで開いてください。');
+  }, 30000);
   google.script.run
-    .withSuccessHandler(function (d) {
+    .withSuccessHandler((d) => {
+      loaded = true;
       setBusy(false);
-      $('status').replaceChildren();
-      $('sourceId').value = d.sourceId;
-      $('targetId').value = d.targetId;
-      $('dryRun').checked = d.dryRun;
-      $('meta').textContent = '実行アカウント: ' + d.user + ' ／ スクリプトのタイムゾーン: ' + d.scriptTimeZone;
-      var list = $('calendars');
-      d.calendars.forEach(function (c) {
-        var o = document.createElement('option');
-        o.value = c.id;
-        o.label = c.summary + '（' + (d.roleLabel[c.role] || c.role) + '）';
-        list.appendChild(o);
-      });
+      try {
+        fillForm(d);
+      } catch (e) {
+        loadFailed(e);
+      }
     })
-    .withFailureHandler(showError)
+    .withFailureHandler((err) => {
+      loaded = true;
+      loadFailed(err);
+    })
     .getConnectionForm();
 </script>
 </body>

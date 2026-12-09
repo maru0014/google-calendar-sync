@@ -96,3 +96,30 @@ test('量指定子を入れ子にした正規表現は不正な行として除�
   assert.equal(errors.length, 3);
   assert.match(errors[0], /量指定子の入れ子/);
 });
+
+test('色: 規則の色を使い、空なら既定の色、規則に当たらなければ既定の色', () => {
+  const { rules: r, errors } = rules([
+    [true, '部分一致', '定例', '打ち合わせ', 'ピーコック'],
+    [true, '部分一致', '外出', '外出', ''],
+  ]);
+  assert.equal(errors.length, 0);
+  const dflt = { title: '予定あり', colorId: '8' };
+  assert.deepEqual({ ...g.resolveRule('週次定例', r, dflt) }, { title: '打ち合わせ', colorId: '7' });
+  assert.deepEqual({ ...g.resolveRule('外出', r, dflt) }, { title: '外出', colorId: '8' });
+  assert.deepEqual({ ...g.resolveRule('その他', r, dflt) }, { title: '予定あり', colorId: '8' });
+  assert.deepEqual({ ...g.resolveRule('その他', r, { title: '予定あり', colorId: null }) }, { title: '予定あり', colorId: null });
+});
+
+test('色: 知らない色の名前は不正な行', () => {
+  const { rules: r, errors } = rules([[true, '部分一致', '定例', '打ち合わせ', '赤']]);
+  assert.equal(r.length, 0);
+  assert.match(errors[0], /色の名前が不正/);
+});
+
+test('色: colorIdOf は 11 色すべてを 1〜11 に変える', () => {
+  const ids = g.EVENT_COLORS.map((c) => g.colorIdOf(c.name));
+  assert.deepEqual([...ids], ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11']);
+  assert.equal(g.colorIdOf(''), null);
+  assert.equal(g.colorIdOf(undefined), null);
+  assert.equal(g.colorIdOf('赤'), undefined);
+});

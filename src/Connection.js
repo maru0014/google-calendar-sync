@@ -3,7 +3,7 @@
  * メニュー「同期 → 接続設定…」から開く。
  */
 
-var ROLE_LABEL = {
+const ROLE_LABEL = {
   owner: 'オーナー',
   writer: '予定の変更',
   reader: 'すべての予定の詳細を表示',
@@ -12,61 +12,76 @@ var ROLE_LABEL = {
 
 /** メニュー「接続設定…」。 */
 function showConnectionDialog() {
-  var html = HtmlService.createHtmlOutputFromFile('ConnectionDialog')
+  const html = HtmlService.createHtmlOutputFromFile('ConnectionDialog')
     .setWidth(560)
     .setHeight(640);
   SpreadsheetApp.getUi().showModalDialog(html, '接続設定');
 }
 
-/** フォームの初期値と、選べるカレンダーの一覧を返す（google.script.run から呼ぶ）。 */
+/**
+ * フォームの初期値と、選べるカレンダーの一覧を返す（google.script.run から呼ぶ）。
+ * 保存済みの値は必ず返す。カレンダー一覧が取れなくても失敗にせず、warnings で知らせる。
+ */
 function getConnectionForm() {
-  var props = PropertiesService.getScriptProperties();
-  var calendars = [];
-  var pageToken;
-  do {
-    var res = Calendar.CalendarList.list({ maxResults: 250, pageToken: pageToken, showHidden: true });
-    (res.items || []).forEach(function (c) {
-      calendars.push({ id: c.id, summary: c.summaryOverride || c.summary || c.id, role: c.accessRole });
-    });
-    pageToken = res.nextPageToken;
-  } while (pageToken);
+  const props = PropertiesService.getScriptProperties();
+  const warnings = [];
+  let calendars = [];
+  try {
+    calendars = listCalendars_();
+  } catch (err) {
+    warnings.push(`カレンダーの一覧を読めませんでした。ID を直接入力してください。（${errorText_(err)}）`);
+  }
+  const dryRun = props.getProperty('DRY_RUN');
   return {
     sourceId: props.getProperty('SOURCE_CALENDAR_ID') || '',
     targetId: props.getProperty('TARGET_CALENDAR_ID') || '',
-    dryRun: props.getProperty('DRY_RUN') === null
+    dryRun: dryRun === null
       ? true // 初めて設定するときは DRY_RUN から始める
-      : String(props.getProperty('DRY_RUN')).toLowerCase() === 'true',
-    calendars: calendars,
+      : dryRun.toLowerCase() === 'true',
+    calendars,
     roleLabel: ROLE_LABEL,
     scriptTimeZone: Session.getScriptTimeZone(),
-    user: Session.getEffectiveUser().getEmail(),
+    warnings,
   };
+}
+
+function listCalendars_() {
+  const calendars = [];
+  let pageToken;
+  do {
+    const res = Calendar.CalendarList.list({ maxResults: 250, pageToken, showHidden: true });
+    for (const c of res.items || []) {
+      calendars.push({ id: c.id, summary: c.summaryOverride || c.summary || c.id, role: c.accessRole });
+    }
+    pageToken = res.nextPageToken;
+  } while (pageToken);
+  return calendars;
 }
 
 /** 保存せずにチェックだけする（google.script.run から呼ぶ）。 */
 function checkConnectionOnly(form) {
-  var v = validateConnectionInput(form);
-  if (v.errors.length) return { saved: false, errors: v.errors, results: [] };
-  return { saved: false, errors: [], results: checkConnection_(withOwner_(v.values)) };
+  const { values, errors } = validateConnectionInput(form);
+  if (errors.length) return { saved: false, errors, results: [] };
+  return { saved: false, errors: [], results: checkConnection_(withOwner_(values)) };
 }
 
 /** スクリプト プロパティに保存してからチェックする（google.script.run から呼ぶ）。 */
 function saveConnection(form) {
-  var v = validateConnectionInput(form);
-  if (v.errors.length) return { saved: false, errors: v.errors, results: [] };
+  const { values, errors } = validateConnectionInput(form);
+  if (errors.length) return { saved: false, errors, results: [] };
   PropertiesService.getScriptProperties().setProperties({
-    SOURCE_CALENDAR_ID: v.values.sourceId,
-    TARGET_CALENDAR_ID: v.values.targetId,
-    DRY_RUN: v.values.dryRun ? 'true' : 'false',
+    SOURCE_CALENDAR_ID: values.sourceId,
+    TARGET_CALENDAR_ID: values.targetId,
+    DRY_RUN: values.dryRun ? 'true' : 'false',
   });
-  return { saved: true, errors: [], results: checkConnection_(withOwner_(v.values)) };
+  return { saved: true, errors: [], results: checkConnection_(withOwner_(values)) };
 }
 
-function withOwner_(values) {
+function withOwner_({ sourceId, targetId, dryRun }) {
   return {
-    sourceId: values.sourceId,
-    targetId: values.targetId,
-    dryRun: values.dryRun,
+    sourceId,
+    targetId,
+    dryRun,
     owner: PropertiesService.getScriptProperties().getProperty('SYNC_OWNER') || DEFAULT_OWNER,
   };
 }
@@ -76,28 +91,28 @@ function withOwner_(values) {
  * @return {{values: {sourceId: string, targetId: string, dryRun: boolean}, errors: Array<string>}}
  */
 function validateConnectionInput(form) {
-  var f = form || {};
-  var values = {
-    sourceId: String(f.sourceId == null ? '' : f.sourceId).trim(),
-    targetId: String(f.targetId == null ? '' : f.targetId).trim(),
+  const f = form || {};
+  const values = {
+    sourceId: String(f.sourceId ?? '').trim(),
+    targetId: String(f.targetId ?? '').trim(),
     dryRun: f.dryRun === true || f.dryRun === 'true' || f.dryRun === 'on',
   };
-  var errors = [];
-  [['sourceId', 'A（同期元）'], ['targetId', 'B（同期先）']].forEach(function (k) {
-    var s = values[k[0]];
-    if (!s) errors.push(k[1] + 'のカレンダー ID を入力してください。');
-    else if (/\s/.test(s) || s.length > 255) errors.push(k[1] + 'のカレンダー ID の形式が正しくありません。');
-  });
+  const errors = [];
+  for (const [key, label] of [['sourceId', 'A（同期元）'], ['targetId', 'B（同期先）']]) {
+    const s = values[key];
+    if (!s) errors.push(`${label}のカレンダー ID を入力してください。`);
+    else if (/\s/.test(s) || s.length > 255) errors.push(`${label}のカレンダー ID の形式が正しくありません。`);
+  }
   if (values.sourceId && values.sourceId === values.targetId) {
     errors.push('A と B に同じカレンダーは指定できません。');
   }
-  return { values: values, errors: errors };
+  return { values, errors };
 }
 
 /** 権限が足りているか。need は 'read'（詳細を読める）か 'write'（予定を変更できる）。 */
 function hasAccess(role, need) {
-  if (need === 'write') return role === 'owner' || role === 'writer';
-  return role === 'owner' || role === 'writer' || role === 'reader';
+  const allowed = need === 'write' ? ['owner', 'writer'] : ['owner', 'writer', 'reader'];
+  return allowed.includes(role);
 }
 
 function roleLabel_(role) {
@@ -109,38 +124,36 @@ function roleLabel_(role) {
  * @param {{sourceId: string, targetId: string, dryRun: boolean, owner: string}} c
  */
 function checkConnection_(c) {
-  var results = [];
-  var add = function (name, status, message) { results.push({ name: name, status: status, message: message }); };
-  var scriptTz = Session.getScriptTimeZone();
+  const results = [];
+  const add = (name, status, message) => results.push({ name, status, message });
+  const scriptTz = Session.getScriptTimeZone();
 
-  var a = probeAccess_(c.sourceId);
+  const a = probeAccess_(c.sourceId);
   if (a.error) {
-    add('A の読み取り', 'ng', 'A のカレンダーを開けません。ID が正しいか、このアカウントに共有されているかを確かめてください。（' + a.error + '）');
+    add('A の読み取り', 'ng', `A のカレンダーを開けません。ID が正しいか、このアカウントに共有されているかを確かめてください。（${a.error}）`);
   } else if (!hasAccess(a.role, 'read')) {
-    add('A の読み取り', 'ng', '「' + a.name + '」への権限が「' + roleLabel_(a.role) + '」です。予定のタイトルを読むには「すべての予定の詳細を表示」以上が必要です。');
+    add('A の読み取り', 'ng', `「${a.name}」への権限が「${roleLabel_(a.role)}」です。予定のタイトルを読むには「すべての予定の詳細を表示」以上が必要です。`);
   } else {
-    add('A の読み取り', 'ok', '「' + a.name + '」を読めます（権限: ' + roleLabel_(a.role) + '）。');
+    add('A の読み取り', 'ok', `「${a.name}」を読めます（権限: ${roleLabel_(a.role)}）。`);
   }
 
-  var b = probeAccess_(c.targetId);
-  var bWritable = false;
+  const b = probeAccess_(c.targetId);
+  let bWritable = false;
   if (b.error) {
-    add('B の書き込み権限', 'ng', 'B のカレンダーを開けません。B のオーナーに、このアカウントへ「予定の変更」権限で共有してもらってください。（' + b.error + '）');
+    add('B の書き込み権限', 'ng', `B のカレンダーを開けません。B のオーナーに、このアカウントへ「予定の変更」権限で共有してもらってください。（${b.error}）`);
   } else if (!hasAccess(b.role, 'write')) {
-    add('B の書き込み権限', 'ng', '「' + b.name + '」への権限が「' + roleLabel_(b.role) + '」です。B のオーナーに「予定の変更」権限へ上げてもらってください。');
+    add('B の書き込み権限', 'ng', `「${b.name}」への権限が「${roleLabel_(b.role)}」です。B のオーナーに「予定の変更」権限へ上げてもらってください。`);
   } else {
     bWritable = true;
-    add('B の書き込み権限', 'ok', '「' + b.name + '」に書き込めます（権限: ' + roleLabel_(b.role) + '）。');
+    add('B の書き込み権限', 'ok', `「${b.name}」に書き込めます（権限: ${roleLabel_(b.role)}）。`);
   }
 
-  if (!a.error && !b.error) {
-    if (a.tz === scriptTz && b.tz === scriptTz) {
-      add('タイムゾーン', 'ok', 'A・B・スクリプトがすべて ' + scriptTz + ' です。');
-    } else {
-      add('タイムゾーン', 'ng', 'スクリプト=' + scriptTz + '、A=' + a.tz + '、B=' + b.tz + '。違うと範囲の端の終日予定で作成と削除がくり返されるため、同期は止まります。カレンダーの設定でタイムゾーンを合わせてください。');
-    }
-  } else {
+  if (a.error || b.error) {
     add('タイムゾーン', 'skip', 'A か B を開けないため確かめていません。');
+  } else if (a.tz === scriptTz && b.tz === scriptTz) {
+    add('タイムゾーン', 'ok', `A・B・スクリプトがすべて ${scriptTz} です。`);
+  } else {
+    add('タイムゾーン', 'ng', `スクリプト=${scriptTz}、A=${a.tz}、B=${b.tz}。違うと範囲の端の終日予定で作成と削除がくり返されるため、同期は止まります。カレンダーの設定でタイムゾーンを合わせてください。`);
   }
 
   if (!bWritable) {
@@ -152,7 +165,7 @@ function checkConnection_(c) {
       probeWrite_(c);
       add('B への書き込みテスト', 'ok', 'テスト用の予定を作って消せました。');
     } catch (err) {
-      add('B への書き込みテスト', 'ng', 'テスト用の予定を作れませんでした。（' + errorText_(err) + '）');
+      add('B への書き込みテスト', 'ng', `テスト用の予定を作れませんでした。（${errorText_(err)}）`);
     }
   }
   return results;
@@ -161,9 +174,8 @@ function checkConnection_(c) {
 /** events.list の応答から、このアカウントの権限・カレンダー名・TZ を得る。 */
 function probeAccess_(calendarId) {
   try {
-    var res = withRetry_(function () {
-      return Calendar.Events.list(calendarId, { maxResults: 1, timeMin: new Date().toISOString() });
-    });
+    const res = withRetry_(() =>
+      Calendar.Events.list(calendarId, { maxResults: 1, timeMin: new Date().toISOString() }));
     return { role: res.accessRole, name: res.summary || calendarId, tz: res.timeZone };
   } catch (err) {
     return { error: errorText_(err) };
@@ -172,9 +184,9 @@ function probeAccess_(calendarId) {
 
 /** B にテスト用の予定を作って消す。 */
 function probeWrite_(c) {
-  var start = new Date(Date.now() + 3600 * 1000);
-  var end = new Date(start.getTime() + 15 * 60 * 1000);
-  var ev = Calendar.Events.insert({
+  const start = new Date(Date.now() + 3600 * 1000);
+  const end = new Date(start.getTime() + 15 * 60 * 1000);
+  const ev = Calendar.Events.insert({
     summary: '[同期] 書き込み確認',
     start: { dateTime: start.toISOString() },
     end: { dateTime: end.toISOString() },
@@ -186,5 +198,5 @@ function probeWrite_(c) {
 }
 
 function errorText_(err) {
-  return String((err && err.message) || err).replace(/^.*failed with error: /, '');
+  return String(err?.message || err).replace(/^.*failed with error: /, '');
 }
