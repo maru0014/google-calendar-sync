@@ -1,0 +1,561 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<title>カレンダー同期 計画</title>
+<link rel="stylesheet" href="htmlplan.css">
+<script src="htmlplan.js" defer></script>
+<style data-mock-shared>
+  .ui { font: 14px/1.5 "Segoe UI", "Yu Gothic UI", "Hiragino Sans", sans-serif; color: #1c1b19; background: #fff; border: 1px solid #ddd8cc; border-radius: 10px; overflow: hidden; }
+  .ui .hd { padding: 8px 14px; border-bottom: 1px solid #eee9dd; font-weight: 650; display: flex; gap: 8px; align-items: baseline; } .ui .hd small { color: #8a8578; font-weight: 400; }
+  .ui .ev { margin: 10px 14px; padding: 8px 10px; border-left: 4px solid #3b6fd8; background: #eef3fd; border-radius: 6px; }
+  .ui .ev.b { border-color: #7a7a7a; background: #f1f1f1; }
+  .ui .ev small { color: #5f5a4f; display: block; }
+  .ui .gone { color: #b0aa9c; text-decoration: line-through; }
+  .ui table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+  .ui th, .ui td { border: 1px solid #e6e1d6; padding: 4px 6px; text-align: left; }
+  .ui th { background: #f6f3ec; font-weight: 600; }
+  .ui .dim { color: #8a8578; } .ui .ok { color: #1f7a52; font-weight: 650; } .ui .bad { color: #b42318; font-weight: 650; }
+  .ui .grid2 { display: grid; grid-template-columns: 1fr 1fr; }
+  .ui .grid2 > div + div { border-left: 1px solid #eee9dd; }
+</style>
+<body>
+
+<header>
+  <h1>Googleカレンダー A→B 一方向同期 GAS</h1>
+  <doc-changes new="15"></doc-changes>
+  <details class="thread"><summary>Why · 4 requests</summary>
+    <doc-quote via="prompt" from="marumo">カレンダーAからカレンダーBに対して予定を同期するGASを作りたいです。なお、Bに転記するとき予定の詳細を削ぎ落として転記します。一方向同期です。トリガーはカレンダー更新時。</doc-quote>
+    <doc-quote via="prompt" from="marumo">GASをA側に置き、A→Bに書き込みに行きます</doc-quote>
+    <doc-quote via="prompt" from="marumo">タイトルはスプレッドシートで変換パターンを定義しておく</doc-quote>
+    <doc-quote via="prompt" from="marumo">先にサブエージェントにレビュー貰ってから計画に進めてください。計画が出来たら再びサブエージェントにレビュー貰ってください。</doc-quote>
+  </details>
+</header>
+
+<main>
+<doc-plan>
+
+<!-- ═════ 1 ═════ -->
+<doc-claim>
+  <p>A の予定を変えると、数分後に B へ時間だけの予定が出る。</p>
+  <doc-mock frame="none" w="460"><template>
+<div class="ui">
+  <div class="grid2">
+    <div><div class="hd">A <small>仕事</small></div>
+      <div class="ev">10:00–11:00 <b>株式会社X 定例</b><small>会議室3 · Meet · 参加者 5 名</small><small>説明: 議題は…</small></div></div>
+    <div data-ref="b"><div class="hd">B <small>同期先</small></div>
+      <div class="ev b">10:00–11:00 <b>打ち合わせ</b><small class="dim">説明・場所・参加者なし</small></div></div>
+  </div>
+</div></template>
+    <doc-pin ref="b" anchor="tr" title="B に残るのは時間とタイトルだけ">タイトルは規則で変換する（3）。</doc-pin>
+  </doc-mock>
+
+  <doc-claim>
+    <p>どの起動でも、範囲内の A と B を全件照合する。</p>
+    <doc-calls title="起動と照合" caption="4 つの起動は同じ run_() を呼ぶ。">
+<script type="text/plain">
++ **onCalendarUpdated**(e)                     @ src/Main.js:20   -- A の更新時トリガー
++ **dailySync**()                              @ src/Main.js:24   -- 毎日 4 時
++ **menuResync**()                             @ src/Main.js:26   -- メニュー「全件再同期」
++ **resync_**()                                @ src/Main.js:28   -- 打ち切り後の 1 回だけのトリガー
++   **run_**(reason)                           @ src/Main.js:8    -- 失敗をログに書き、投げ直す
++     **syncAll**(reason)                      @ src/Sync.js:10
+
++ **runOnce_**(reason)                         @ src/Sync.js:34
++   **assertSameTimeZone_**(cfg)               @ src/Setup.js:30  -- A・B・スクリプトの TZ
++   **listAll_**(A, …singleEvents)             @ src/CalendarApi.js:12
++   listAll_(B, …privateExtendedProperty)      @ src/CalendarApi.js:12
++   **diff**(src, dst, rules, cfg)             @ src/Diff.js:8
++   **applyOps_**(cfg, ops)                    @ src/CalendarApi.js:40  -- DRY_RUN ならログだけ
+</script>
+    </doc-calls>
+    <doc-note tone="warn"><strong>Q7 の変更</strong> syncToken は timeMin・timeMax と同時に使えない。そのため差分取得をやめ、毎回の全件照合だけにした。90 日分は一覧の取得が数ページで済む。</doc-note>
+    <doc-claim at="src/CalendarApi.js:12">
+      <p><b>CalendarApi.js:12</b> · listAll_()</p>
+      <doc-code title="CalendarApi.js · sketch" lang="js">
+<script type="text/plain">
+const TZ = 'Asia/Tokyo';                 // appsscript.json の timeZone と同じ
+
+function listAll_(calendarId, args) {
+  const items = [];
+  let pageToken;
+  do {
+    const res = withRetry_(() => Calendar.Events.list(calendarId,
+      Object.assign({}, args, { pageToken, timeZone: TZ, maxResults: 2500 })));
+    items.push(...(res.items || []));
+    pageToken = res.nextPageToken;
+  } while (pageToken);                   // 件数ではなく nextPageToken で続ける
+  return items;
+}
+</script>
+        <doc-pin line="8" tone="info" title="A と B を同じ TZ の表記で受け取る">same() の比較を安定させる。</doc-pin>
+      </doc-code>
+    </doc-claim>
+  </doc-claim>
+
+  <doc-claim>
+    <p>照合は A の eventId をキーにして、作成・更新・削除を決める。</p>
+    <doc-code title="Diff.js · sketch" lang="js">
+<script type="text/plain">
+function diff(srcEvents, dstEvents, rules, cfg) {
+  const want = new Map();                       // A eventId -> B の本文
+  for (const e of srcEvents) {
+    if (!shouldCopy(e, cfg)) continue;
+    const title = applyRules(e.summary || '', rules, cfg.defaultTitle);
+    if (title === SKIP) continue;
+    want.set(e.id, toTarget(e, title, cfg.owner));
+  }
+  const ops = { insert: [], update: [], remove: [] };
+  const seen = new Set();
+  for (const d of dstEvents) {
+    const src = d.extendedProperties.private.syncSrc;
+    const w = want.get(src);
+    if (!w || seen.has(src)) { ops.remove.push(d.id); continue; }  // 対応なし・重複
+    seen.add(src);
+    if (!same(d, w)) ops.update.push({ id: d.id, body: w });
+  }
+  for (const [src, w] of want) if (!seen.has(src)) ops.insert.push(w);
+  while (ops.remove.length && ops.insert.length) {               // 余りは組にして update
+    ops.update.push({ id: ops.remove.pop(), body: ops.insert.pop() });
+  }
+  return ops;
+}
+</script>
+      <doc-pin line="14" tone="info" title="重複した B の予定も消す">insert のタイムアウトで二重に作られた分を掃除する。</doc-pin>
+      <doc-pin line="16" tone="info" title="比較する 3 項目だけが A に戻る">タイトル・開始・終了。B の説明欄の手修正は検出しない。</doc-pin>
+      <doc-pin line="19" tone="ok" title="繰り返し予定の ID 変化で API 回数が半分になる"></doc-pin>
+    </doc-code>
+    <doc-claim at="src/CalendarApi.js:40">
+      <p><b>CalendarApi.js:40</b> · applyOps_()</p>
+      <doc-code title="CalendarApi.js · sketch" lang="js">
+<script type="text/plain">
+function applyOps_(cfg, ops) {
+  const B = cfg.targetId, opt = { sendUpdates: 'none' };
+  const n = { insert: 0, update: 0, remove: 0 };
+  for (const id of ops.remove) {
+    if (timeUp_()) return { n, done: false };
+    try { withRetry_(() => Calendar.Events.remove(B, id, opt)); }
+    catch (err) { if (!/deleted|not found/i.test(String(err))) throw err; }
+    n.remove++;
+  }
+  for (const u of ops.update) {
+    if (timeUp_()) return { n, done: false };
+    withRetry_(() => Calendar.Events.update(u.body, B, u.id, opt)); n.update++;
+  }
+  for (const w of ops.insert) {
+    if (timeUp_()) return { n, done: false };
+    withRetry_(() => Calendar.Events.insert(w, B, opt)); n.insert++;
+  }
+  return { n, done: true };
+}
+</script>
+        <doc-pin line="7" tone="info" title="410 deleted は成功として扱う"></doc-pin>
+        <doc-pin line="12" tone="info" title="update(resource, calendarId, eventId, optionalArgs)"></doc-pin>
+      </doc-code>
+    </doc-claim>
+  </doc-claim>
+
+  <doc-claim>
+    <p>同時に動く照合は 1 つだけで、取りこぼした変更は再実行で拾う。</p>
+    <doc-code title="Sync.js · sketch" lang="js">
+<script type="text/plain">
+let START_ = 0;
+const timeUp_ = () => Date.now() - START_ > 5 * 60 * 1000;
+
+function syncAll(reason) {
+  START_ = Date.now();
+  const props = PropertiesService.getScriptProperties();
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(1000)) { props.setProperty('RERUN', '1'); return; }
+  let done = true;
+  try {
+    do {
+      props.deleteProperty('RERUN');
+      done = runOnce_(reason);                  // 打ち切ったら false
+    } while (done && props.getProperty('RERUN') && !timeUp_());
+  } finally {
+    lock.releaseLock();
+  }
+  if (!done || props.getProperty('RERUN')) scheduleResync_();
+}
+</script>
+      <doc-pin line="8" tone="info" title="実行中なら旗を立てて終わる"></doc-pin>
+      <doc-pin line="18" tone="info" title="打ち切りと解放後の旗は 1 分後に拾う">古い resync_ トリガーを消してから after(60000) で作る。</doc-pin>
+    </doc-code>
+  </doc-claim>
+</doc-claim>
+
+<!-- ═════ 2 ═════ -->
+<doc-claim>
+  <p>B の予定に残るのは、時刻・終日・変換後のタイトルだけ。</p>
+  <doc-code title="Diff.js · toTarget() · sketch" lang="js">
+<script type="text/plain">
+function toTarget(e, title, owner) {
+  return {
+    summary: title,
+    start: e.start,            // 終日は {date}、時刻つきは {dateTime, timeZone}
+    end: e.end,                // 終日の end は翌日（排他的）のまま
+    transparency: 'opaque',
+    reminders: { useDefault: false, overrides: [] },
+    extendedProperties: { private: { syncSrc: e.id, syncOwner: owner } },
+  };                           // description・location・attendees などは送らない
+}
+</script>
+    <doc-pin line="7" tone="warn" title="A から見た通知だけが消える">A でも B を表示するので必要。B のオーナーの通知は 2.2。</doc-pin>
+  </doc-code>
+
+  <doc-claim>
+    <p>不参加・予定なし・一部の種類の予定は転記しない。</p>
+    <doc-code title="Diff.js · shouldCopy() · sketch" lang="js">
+<script type="text/plain">
+const SKIP_TYPES = ['workingLocation', 'birthday', 'fromGmail'];
+
+function shouldCopy(e, cfg) {
+  if (e.status === 'cancelled') return false;
+  if (e.start.dateTime && e.transparency === 'transparent') return false;
+  if (SKIP_TYPES.includes(e.eventType)) return false;
+  if (!cfg.copyOof && e.eventType === 'outOfOffice') return false;
+  if (!cfg.copyFocus && e.eventType === 'focusTime') return false;
+  const me = (e.attendees || []).find(a => a.self);
+  if (me && me.responseStatus === 'declined') return false;
+  if (me && !cfg.copyTentative && me.responseStatus !== 'accepted') return false;
+  return true;                 // 参加者なし・自分が主催の予定は転記する
+}
+</script>
+      <doc-pin line="5" tone="warn" title="「予定なし」の除外は時刻つきの予定だけ">画面で作る終日予定は既定で transparent のため。実装前に A の終日予定で値を確かめる。</doc-pin>
+    </doc-code>
+    <doc-ask id="types">
+      <p>不在（outOfOffice）とサイレント（focusTime）の予定も転記しますか。</p>
+      <label><input type="radio" name="types" value="both" checked> 両方とも転記する <small>B では他の予定と同じに見える</small></label>
+      <label><input type="radio" name="types" value="oof"> 不在だけ転記する</label>
+      <label><input type="radio" name="types" value="none"> どちらも転記しない</label>
+    </doc-ask>
+    <doc-note tone="info">返答の状態は 11 行目で見る。未回答と「仮」の扱いは次の質問で決める。</doc-note>
+    <doc-ask id="tentative">
+      <p>未回答と「仮」の予定も転記しますか。</p>
+      <label><input type="radio" name="tentative" value="yes" checked> 転記する <small>不参加だけ外す</small></label>
+      <label><input type="radio" name="tentative" value="no"> 転記しない <small>「参加」の予定だけ写す</small></label>
+    </doc-ask>
+  </doc-claim>
+
+  <doc-claim>
+    <p>B の通知は、B のオーナーが B 側の設定で止める。</p>
+    <doc-mock frame="none" w="420"><template>
+<div class="ui">
+  <div class="hd">B（同期専用カレンダー）の設定 <small>B のオーナーが操作</small></div>
+  <div class="ev b">共有: A のアカウント · <b>予定の変更</b></div>
+  <div class="ev b">タイムゾーン: <b>A と同じ（Asia/Tokyo）</b></div>
+  <div class="ev b" data-ref="notif">予定の通知: <b>なし</b> · 終日の予定の通知: <b>なし</b></div>
+</div></template>
+      <doc-pin ref="notif" anchor="r" title="API では A 側から消せない">reminders は認証ユーザーの通知だけを変える。</doc-pin>
+    </doc-mock>
+    <doc-note tone="idea">B は B のオーナーの主カレンダーではなく、同期専用の副カレンダーにする。誤って消しても作り直せる。</doc-note>
+  </doc-claim>
+</doc-claim>
+
+<!-- ═════ 3 ═════ -->
+<doc-claim>
+  <p>スプレッドシートの規則で、B のタイトルを決める。</p>
+  <doc-mock frame="none" w="480"><template>
+<div class="ui">
+  <div class="hd">シート「タイトル規則」</div>
+  <table>
+    <tr><th>有効</th><th>照合方法</th><th>パターン</th><th>変換後タイトル</th></tr>
+    <tr><td>☑</td><td>部分一致</td><td>定例</td><td>打ち合わせ</td></tr>
+    <tr><td>☑</td><td>正規表現</td><td>^【(.+?)】</td><td>$1 対応</td></tr>
+    <tr data-ref="skip"><td>☑</td><td>部分一致</td><td>私用</td><td>#SKIP</td></tr>
+    <tr><td>☐</td><td>完全一致</td><td>ランチ</td><td>休憩</td></tr>
+  </table>
+  <div class="hd">シート「設定」 <small>既定タイトル: 予定あり · 範囲: 90 日</small></div>
+</div></template>
+    <doc-pin ref="skip" anchor="r" title="#SKIP は転記しない">B に既にあれば消す。</doc-pin>
+  </doc-mock>
+
+  <doc-claim>
+    <p>上から照合して、最初に当たった有効な行だけを使う。</p>
+    <doc-code title="Rules.js · sketch" lang="js">
+<script type="text/plain">
+const SKIP = '#SKIP';
+
+function applyRules(title, rules, defaultTitle) {
+  for (const r of rules) {               // 読み込み時に無効・不正・出力が空の行を除き、ログに書く
+    const out = matchRule(r, title);
+    if (out !== null) return out.trim() === SKIP ? SKIP : out;
+  }
+  return defaultTitle;
+}
+
+function matchRule(r, title) {
+  if (r.method === '完全一致') return norm(title, r) === r.key ? r.output : null;
+  if (r.method === '部分一致') return norm(title, r).includes(r.key) ? r.output : null;
+  const m = r.regex.exec(title);         // フラグは i だけ。g・y は使わない
+  if (!m) return null;
+  return r.output.replace(/\$(\$|&|\d{1,2})/g, (_, t) =>
+    t === '$' ? '$' : t === '&' ? m[0] : (m[Number(t)] ?? ''));
+}
+</script>
+      <doc-pin line="14" tone="info" title="一致は 1 回だけ取り、$1 は自分で展開する">先読みや $ を使うパターンでも正しく置換する。</doc-pin>
+    </doc-code>
+    <doc-ask id="case">
+      <p>照合で大文字と小文字を区別しますか。</p>
+      <label><input type="radio" name="case" value="no" checked> 区別しない <small>一致系は全角半角も無視。正規表現は i だけ</small></label>
+      <label><input type="radio" name="case" value="yes"> 区別する <small>書いたとおりに照合する</small></label>
+    </doc-ask>
+  </doc-claim>
+
+  <doc-claim>
+    <p>規則を変えると、次の照合で既存の B の予定にも反映する。</p>
+    <doc-code title="Diff.js · same() · sketch" lang="js">
+<script type="text/plain">
+const key = s => s.date ? 'D' + s.date : 'T' + Date.parse(s.dateTime);
+
+function same(d, w) {                    // 毎回タイトルを計算し直して比べる
+  return d.summary === w.summary
+    && key(d.start) === key(w.start)
+    && key(d.end) === key(w.end);        // start.timeZone は比べない
+}
+</script>
+      <doc-pin line="1" tone="info" title="時刻は絶対時刻で比べる">+09:00 と Z の表記の違いで update を繰り返さない。</doc-pin>
+    </doc-code>
+  </doc-claim>
+</doc-claim>
+
+<!-- ═════ 4 ═════ -->
+<doc-claim>
+  <p>B のコピーは、範囲内で A に対応がなくなると消える。</p>
+  <doc-machine name="copy" caption="範囲は今日 0 時（Asia/Tokyo）から 90 日後まで。">
+<script type="text/plain">
+machine copy initial none
+state none          # B にコピーがない。
+state synced        # B にコピーがあり、A と同じ。
+state stale         # A か規則が変わった。次の照合で直す。
+state removed final # B から消した。
+
+| none | synced  | stale |
+| .    | removed | .     |
+
+none   -create->  synced  : 照合
+synced -change->  stale   : A を変更
+stale  -fix->     synced  : 照合
+synced -delete->  removed : A で削除
+stale  -delete->  removed : #SKIP・不参加
+synced -out->     removed : 範囲外へ
+</script>
+    <div data-state="synced"><doc-mock frame="none" w="380"><template><div class="ui"><div class="ev b">10:00–11:00 <b>打ち合わせ</b></div></div></template></doc-mock></div>
+    <div data-state="stale"><doc-mock frame="none" w="380"><template><div class="ui"><div class="ev b">10:00–11:00 <b>打ち合わせ</b><small class="dim">A では 14:00 に変更済み。数分以内に直る。</small></div></div></template></doc-mock></div>
+    <div data-state="removed"><doc-mock frame="none" w="380"><template><div class="ui"><div class="ev b gone">10:00–11:00 打ち合わせ</div></div></template></doc-mock></div>
+  </doc-machine>
+  <doc-note tone="info">100 日後へ動かした予定は B から一度消え、範囲に入ると作り直す。昨日から明日へ動かした予定は、昨日の古いコピーが B に残る（過去には触らない）。</doc-note>
+
+  <doc-claim>
+    <p>繰り返し予定は、範囲内の各回を単発の予定として写す。</p>
+    <doc-code title="CalendarApi.js · sketch" lang="js">
+<script type="text/plain">
+function listSource_(cfg, win) {
+  return listAll_(cfg.sourceId, {
+    timeMin: win.timeMin, timeMax: win.timeMax,
+    singleEvents: true, showDeleted: false,
+  });
+}
+</script>
+      <doc-pin line="4" tone="info" title="ID が変わっても照合で入れ替わる">シリーズの時刻を変えると全回の ID が変わる。diff() が update に組み替える。</doc-pin>
+    </doc-code>
+  </doc-claim>
+
+  <doc-claim>
+    <p>A と B を同じ範囲で取得し、過去と目印のない予定には触らない。</p>
+    <doc-code title="CalendarApi.js · sketch" lang="js">
+<script type="text/plain">
+function window_(cfg) {
+  const today = Utilities.formatDate(new Date(), TZ, "yyyy-MM-dd'T'00:00:00XXX");
+  const start = new Date(today);
+  const end = new Date(start.getTime() + cfg.days * 24 * 3600 * 1000);
+  return { timeMin: start.toISOString(), timeMax: end.toISOString() };
+}
+
+function listTarget_(cfg, win) {
+  return listAll_(cfg.targetId, {
+    timeMin: win.timeMin, timeMax: win.timeMax,
+    privateExtendedProperty: 'syncOwner=' + cfg.owner,
+    showDeleted: false,
+  });
+}
+</script>
+      <doc-pin line="11" tone="ok" title="手で入れた予定は一覧に入らない"></doc-pin>
+    </doc-code>
+    <doc-note tone="risk"><strong>TZ の不一致</strong> A と B の TZ が違うと、範囲の端の終日予定で作成と削除が毎回起きる。runOnce_() は TZ が違えば例外で止まる。</doc-note>
+  </doc-claim>
+</doc-claim>
+
+<!-- ═════ 5 ═════ -->
+<doc-claim>
+  <p>同期の失敗と設定の不足は、メールとログシートでわかる。</p>
+  <doc-mock frame="none" w="480"><template>
+<div class="ui">
+  <div class="hd">シート「ログ」 <small>1,000 行を超えると古い行から消す</small></div>
+  <table>
+    <tr><th>日時</th><th>起動</th><th>作成</th><th>更新</th><th>削除</th><th>結果</th></tr>
+    <tr><td>12/09 10:02</td><td>trigger</td><td>1</td><td>0</td><td>0</td><td class="ok">OK</td></tr>
+    <tr><td>12/09 04:00</td><td>daily</td><td>0</td><td>3</td><td>1</td><td class="ok">一部（続きは 1 分後）</td></tr>
+    <tr data-ref="err"><td>12/08 18:41</td><td>trigger</td><td>0</td><td>0</td><td>0</td><td class="bad">TZ 不一致: B=UTC</td></tr>
+  </table>
+</div></template>
+    <doc-pin ref="err" anchor="r" title="ログに書いてから例外を投げ直す">GAS がトリガー失敗メールを送る。</doc-pin>
+  </doc-mock>
+  <doc-ask id="zero">
+    <p>変更が 0 件で成功した実行もログに書きますか。</p>
+    <label><input type="radio" name="zero" value="no" checked> 書かない <small>更新時トリガーで行がすぐ増えるため</small></label>
+    <label><input type="radio" name="zero" value="yes"> 書く</label>
+  </doc-ask>
+
+  <doc-claim>
+    <p>失敗はどの起動でもログに書き、投げ直してメールを出す。</p>
+    <doc-code title="Main.js · sketch" lang="js">
+<script type="text/plain">
+function run_(reason) {
+  try {
+    syncAll(reason);
+  } catch (err) {
+    try { writeLog_({ reason, error: String((err && err.stack) || err) }); }
+    catch (_) { /* ログの失敗で元の例外を隠さない */ }
+    throw err;                   // GAS の失敗通知メールに届ける
+  }
+}
+function onCalendarUpdated() { run_('trigger'); }
+function dailySync()         { run_('daily'); }
+function menuResync()        { run_('menu'); }
+function resync_()           { run_('rerun'); }
+</script>
+    </doc-code>
+  </doc-claim>
+
+  <doc-claim>
+    <p>API の一時的な失敗は再試行し、5 分で処理を打ち切る。</p>
+    <doc-code title="CalendarApi.js · sketch" lang="js">
+<script type="text/plain">
+const RETRYABLE = /rate limit exceeded|user rate limit|backend error|internal error|service unavailable|\b50[0234]\b/i;
+
+function withRetry_(fn) {
+  for (let i = 0; ; i++) {
+    try { return fn(); }
+    catch (err) {
+      if (!RETRYABLE.test(String(err)) || i >= 4) throw err;
+      Utilities.sleep(Math.min(1000 * 2 ** i, 16000) + Math.random() * 500);
+    }
+  }
+}
+</script>
+      <doc-pin line="1" tone="info" title="quotaExceeded は再試行しない">1 日の上限なので待っても戻らない。</doc-pin>
+    </doc-code>
+  </doc-claim>
+
+  <doc-claim>
+    <p>メニュー「トリガー設定」は確認してから、トリガーを作り直す。</p>
+    <doc-code title="Setup.js · sketch" lang="js">
+<script type="text/plain">
+function setupTriggers() {
+  const cfg = loadConfig_();
+  assertSameTimeZone_(cfg);          // A・B・スクリプトの TZ が同じか
+  probeWrite_(cfg);                  // B にテスト予定を作って消す
+  for (const t of ScriptApp.getProjectTriggers()) ScriptApp.deleteTrigger(t);
+  ScriptApp.newTrigger('onCalendarUpdated')
+    .forUserCalendar(cfg.sourceId).onEventUpdated().create();
+  ScriptApp.newTrigger('dailySync')
+    .timeBased().atHour(4).everyDays(1).create();
+  run_('setup');                     // 初回の全件照合
+}
+</script>
+      <doc-pin line="5" tone="info" title="何度実行しても同じ結果になる"></doc-pin>
+    </doc-code>
+    <doc-note tone="warn">初回はエディタから実行して承認する。トリガー画面で失敗通知を「すぐに通知」に変える。</doc-note>
+  </doc-claim>
+
+  <doc-claim>
+    <p>appsscript.json で高度なサービスとスコープを固定する。</p>
+    <doc-schema id="manifest" lang="json" title="src/appsscript.json">
+<script type="text/plain">
+{
+  "timeZone": "Asia/Tokyo",
+  "runtimeVersion": "V8",
+  "exceptionLogging": "STACKDRIVER",
+  "dependencies": {
+    "enabledAdvancedServices": [
+      { "userSymbol": "Calendar", "serviceId": "calendar", "version": "v3" }
+    ]
+  },
+  "oauthScopes": [
+    "https://www.googleapis.com/auth/calendar",
+    "https://www.googleapis.com/auth/spreadsheets.currentonly",
+    "https://www.googleapis.com/auth/script.scriptapp",
+    "https://www.googleapis.com/auth/script.container.ui"
+  ]
+}
+</script>
+    </doc-schema>
+  </doc-claim>
+
+  <doc-claim>
+    <p>純粋関数は node でテストし、本番の前に DRY_RUN で確かめる。</p>
+    <doc-tree caption="test と package.json は src の外。clasp は src だけを push する。">
+<script type="text/plain">
+google-calendar-sync/
+  + .clasp.json        # rootDir: "src"
+  + .gitignore
+  + package.json       # "test": "node --test"
+  + README.md          # 共有・TZ・通知・承認の手順
+  + src/
+    + appsscript.json
+    + Main.js          # run_・起動・メニュー・loadConfig_
+    + Sync.js          # syncAll・runOnce_
+    + Diff.js          # diff・shouldCopy・toTarget・same
+    + Rules.js         # loadRules_・applyRules・matchRule
+    + CalendarApi.js   # listAll_・applyOps_・withRetry_
+    + Log.js           # writeLog_
+    + Setup.js         # setupTriggers・assertSameTimeZone_
+  + test/
+    + load.js          # vm で Diff.js と Rules.js を 1 つの文脈に読む
+    + diff.test.js
+    + rules.test.js
+</script>
+    </doc-tree>
+    <doc-note tone="info">実機ではテスト用の A′・B′ で先に動かす。確かめる項目は、端の終日予定、繰り返しのシリーズ変更、範囲外への移動、#SKIP への変更、2 つの同時起動。</doc-note>
+  </doc-claim>
+</doc-claim>
+
+<!-- ═════ shared · not changing ═════ -->
+<doc-claim aux="shared">
+  <p>Shared: 設定と、B の予定の目印。</p>
+  <doc-schema id="config" lang="js" title="src/Main.js · loadConfig_() の戻り値">
+<script type="text/plain">
+/** @typedef {Object} Config
+ * @property {string}  sourceId      // A のカレンダー ID（スクリプトプロパティ SOURCE_CALENDAR_ID）
+ * @property {string}  targetId      // B のカレンダー ID（スクリプトプロパティ TARGET_CALENDAR_ID）
+ * @property {string}  owner         // 目印 syncOwner の値。既定は 'gcal-sync-a2b'
+ * @property {boolean} dryRun        // スクリプトプロパティ DRY_RUN。true なら ops をログに書くだけ
+ * @property {number}  days          // 同期範囲の日数。既定 90（シート「設定」）
+ * @property {string}  defaultTitle  // 規則に当たらないときのタイトル。既定「予定あり」
+ * @property {boolean} copyOof       // 2.1 の決定
+ * @property {boolean} copyFocus     // 2.1 の決定
+ * @property {boolean} copyTentative // 2.1 の決定
+ * @property {boolean} caseSensitive // 3.1 の決定
+ */
+// B の予定: extendedProperties.private = { syncSrc: <A の eventId>, syncOwner: <owner> }
+</script>
+  </doc-schema>
+</doc-claim>
+
+<doc-claim aux="scope">
+  <p>Not changing: B から A への同期、過去の予定、B の手入力の予定。</p>
+  <ul>
+    <li>B での変更は A に戻さない。B の変更ではトリガーも動かない。</li>
+    <li>今日より前に終わった予定は、作成・更新・削除のどれもしない。</li>
+    <li>目印のない B の予定は読まない。</li>
+    <li>参加者に招待を送らない（sendUpdates は none）。</li>
+    <li>繰り返しのルールは写さない。各回を単発で写す。</li>
+    <li>B の説明欄などへの手修正は検出しない。比べるのはタイトル・開始・終了だけ。</li>
+  </ul>
+</doc-claim>
+
+</doc-plan>
+</main>
+</body>
+</html>

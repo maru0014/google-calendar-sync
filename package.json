@@ -1,0 +1,10 @@
+{
+  "name": "google-calendar-sync",
+  "private": true,
+  "description": "Google カレンダー A の予定を、詳細を落として B へ一方向同期する GAS",
+  "scripts": {
+    "test": "node --test",
+    "push": "clasp push",
+    "check": "node --check src/Main.js && node --check src/Sync.js && node --check src/CalendarApi.js && node --check src/Log.js && node --check src/Setup.js && node --check src/Rules.js && node --check src/Diff.js"
+  }
+}
