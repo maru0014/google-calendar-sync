@@ -39,10 +39,10 @@ function syncAll(reason) {
 function runOnce_(reason) {
   const cfg = loadConfig_();
   assertSameTimeZone_(cfg);
-  const { rules, errors } = loadRules_(cfg);
+  const { rules, errors } = loadSheets_(cfg);
   if (errors.length > 0) {
     // 不正な行を飛ばして続けると、#SKIP で隠すはずの予定が B に出るおそれがある。B に触らず止める
-    throw new Error(`タイトル規則に不正な行があるため同期を止めました。\n${errors.join('\n')}`);
+    throw new Error(`タイトル規則・色・設定に不正な箇所があるため同期を止めました。\n${errors.join('\n')}`);
   }
   const win = window_(cfg);
   const ops = diff(listSource_(cfg, win), listTarget_(cfg, win), rules, cfg);
@@ -64,6 +64,23 @@ function runOnce_(reason) {
     writeLog_({ reason, n, done, errors });
   }
   return done;
+}
+
+/**
+ * シート「色」と「タイトル規則」を読み、色を B のラベル ID に変える。既定の色のラベル ID は cfg.defaultLabel に入れる。
+ * @return {{rules: Array<Object>, errors: Array<string>}}
+ */
+function loadSheets_(cfg) {
+  const { palette, errors: colorErrors } = loadColors_();
+  const { rules, errors: ruleErrors } = loadRules_(cfg, palette);
+  const errors = [...colorErrors, ...ruleErrors];
+  const defaultHex = colorHexOf(cfg.defaultColorName, palette);
+  if (defaultHex === undefined) errors.push(`設定「既定の色」: 「${cfg.defaultColorName}」が「色」シートにありません`);
+  cfg.defaultLabel = null;
+  if (errors.length > 0 || (!defaultHex && !rules.some((r) => r.color))) return { rules, errors };
+  const assigned = assignLabels(rules, defaultHex, listLabels_(cfg.targetId));
+  cfg.defaultLabel = assigned.defaultLabel;
+  return { rules, errors: assigned.errors };
 }
 
 function scheduleResync_() {

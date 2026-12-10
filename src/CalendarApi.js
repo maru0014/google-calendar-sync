@@ -4,13 +4,25 @@
 
 const RETRYABLE = /rate limit exceeded|user rate limit|backend error|internal error|service unavailable|\b50[0234]\b/i;
 
-/** 同期範囲：今日 0 時（スクリプトの TZ）から cfg.days 日後まで。 */
+/** 同期範囲：今日 0 時（スクリプトの TZ）の cfg.pastDays 日前から cfg.days 日後まで。 */
 function window_(cfg) {
   const tz = Session.getScriptTimeZone();
-  const today = Utilities.formatDate(new Date(), tz, "yyyy-MM-dd'T'00:00:00XXX");
-  const start = new Date(today);
-  const end = new Date(start.getTime() + cfg.days * 24 * 3600 * 1000);
-  return { timeMin: start.toISOString(), timeMax: end.toISOString() };
+  const today = new Date(Utilities.formatDate(new Date(), tz, "yyyy-MM-dd'T'00:00:00XXX"));
+  return windowFrom_(today, cfg.pastDays, cfg.days);
+}
+
+/**
+ * @param {Date} today 今日 0 時
+ * @param {number} pastDays 何日前から
+ * @param {number} days 何日後まで
+ * @return {{timeMin: string, timeMax: string}}
+ */
+function windowFrom_(today, pastDays, days) {
+  const DAY = 24 * 3600 * 1000;
+  return {
+    timeMin: new Date(today.getTime() - pastDays * DAY).toISOString(),
+    timeMax: new Date(today.getTime() + days * DAY).toISOString(),
+  };
 }
 
 /** A の予定。繰り返し予定は範囲内の各回に展開する。 */
@@ -25,7 +37,13 @@ function listTarget_(cfg, { timeMin, timeMax }) {
     timeMax,
     privateExtendedProperty: `syncOwner=${cfg.owner}`,
     showDeleted: false,
+    eventLabelVersion: 1,
   });
+}
+
+/** カレンダーに定義された予定の色（ラベル）。「予定の変更」権限でも読める。 */
+function listLabels_(calendarId) {
+  return withRetry_(() => Calendar.Calendars.get(calendarId).labelProperties?.eventLabels || []);
 }
 
 function listAll_(calendarId, args) {
@@ -45,6 +63,8 @@ function listAll_(calendarId, args) {
 function applyOps_(cfg, ops) {
   const B = cfg.targetId;
   const opt = { sendUpdates: 'none' };
+  // eventLabelVersion=1 を付けないと eventLabelId（予定の色）を書けない。付けると colorId は無視される
+  const writeOpt = { sendUpdates: 'none', eventLabelVersion: 1 };
   const n = { insert: 0, update: 0, remove: 0 };
   for (const id of ops.remove) {
     if (timeUp_()) return { n, done: false };
@@ -57,12 +77,12 @@ function applyOps_(cfg, ops) {
   }
   for (const { id, body } of ops.update) {
     if (timeUp_()) return { n, done: false };
-    withRetry_(() => Calendar.Events.update(body, B, id, opt));
+    withRetry_(() => Calendar.Events.update(body, B, id, writeOpt));
     n.update++;
   }
   for (const body of ops.insert) {
     if (timeUp_()) return { n, done: false };
-    withRetry_(() => Calendar.Events.insert(body, B, opt));
+    withRetry_(() => Calendar.Events.insert(body, B, writeOpt));
     n.insert++;
   }
   return { n, done: true };

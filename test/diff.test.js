@@ -152,27 +152,34 @@ test('shouldCopy: 設定で不在・サイレント・未回答を外せる', ()
   assert.equal(g.shouldCopy(src('a', { attendees: [{ self: true, responseStatus: 'accepted' }] }), strict), true);
 });
 
-test('色: 規則の色を B の予定に付け、色が変われば update する', () => {
-  const { rules } = g.parseRules([[true, '部分一致', '会議', '打ち合わせ', 'トマト']], false);
+const labeledRules = () => {
+  const { palette } = g.parseColors([['重要', '#d50000']]);
+  const { rules } = g.parseRules([[true, '部分一致', '会議', '打ち合わせ', '重要']], false, palette);
+  g.assignLabels(rules, null, [{ id: 'L-red', backgroundColor: '#d50000' }]);
+  return rules;
+};
+
+test('色: 規則の色を B のラベルとして付け、ラベルが変われば update する', () => {
+  const rules = labeledRules();
   const ins = g.diff([src('a1')], [], rules, cfg).insert[0];
-  assert.equal(ins.colorId, '11');
-  const b = dst('b1', 'a1', { summary: '打ち合わせ', colorId: '7' });
-  const ops = g.diff([src('a1')], [b], rules, cfg);
+  assert.equal(ins.eventLabelId, 'L-red');
+  assert.equal('colorId' in ins, false);
+  const ops = g.diff([src('a1')], [dst('b1', 'a1', { summary: '打ち合わせ', eventLabelId: 'L-blue', colorId: '9' })], rules, cfg);
   assert.equal(ops.update.length, 1);
-  assert.equal(ops.update[0].body.colorId, '11');
-  const same = dst('b1', 'a1', { summary: '打ち合わせ', colorId: '11' });
+  assert.equal(ops.update[0].body.eventLabelId, 'L-red');
+  const same = dst('b1', 'a1', { summary: '打ち合わせ', eventLabelId: 'L-red', colorId: '11' });
   assert.equal(g.diff([src('a1')], [same], rules, cfg).update.length, 0);
 });
 
-test('色: 色を指定しない予定には colorId を付けず、B に色があれば外す', () => {
+test('色: 色を指定しない予定にはラベルを付けず、B にラベルがあれば外す', () => {
   const ins = g.diff([src('a1')], [], noRules, cfg).insert[0];
-  assert.equal('colorId' in ins, false);
-  const ops = g.diff([src('a1')], [dst('b1', 'a1', { colorId: '5' })], noRules, cfg);
+  assert.equal('eventLabelId' in ins, false);
+  const ops = g.diff([src('a1')], [dst('b1', 'a1', { eventLabelId: 'L-x' })], noRules, cfg);
   assert.equal(ops.update.length, 1);
-  assert.equal('colorId' in ops.update[0].body, false);
+  assert.equal('eventLabelId' in ops.update[0].body, false);
 });
 
-test('色: 既定の色は規則に当たらない予定に付く', () => {
-  const ins = g.diff([src('a1')], [], noRules, { ...cfg, defaultColorId: '2' }).insert[0];
-  assert.equal(ins.colorId, '2');
+test('色: 既定のラベルは規則に当たらない予定に付く', () => {
+  const ins = g.diff([src('a1')], [], noRules, { ...cfg, defaultLabel: 'L-def' }).insert[0];
+  assert.equal(ins.eventLabelId, 'L-def');
 });

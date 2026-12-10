@@ -9,17 +9,17 @@ const SKIP_TYPES = ['workingLocation', 'birthday', 'fromGmail'];
  * @param {Array<Object>} srcEvents A の予定（singleEvents=true で展開済み）
  * @param {Array<Object>} dstEvents B の予定（syncOwner の目印付きだけ）
  * @param {Array<Object>} rules parseRules() の結果
- * @param {Object} cfg loadConfig_() の結果
+ * @param {Object} cfg loadConfig_() の結果に、既定の色のラベル ID（defaultLabel）を足したもの
  * @return {{insert: Array<Object>, update: Array<{id: string, body: Object}>, remove: Array<string>}}
  */
 function diff(srcEvents, dstEvents, rules, cfg) {
-  const dflt = { title: cfg.defaultTitle, colorId: cfg.defaultColorId || null };
+  const dflt = { title: cfg.defaultTitle, label: cfg.defaultLabel || null };
   const want = new Map(); // A の eventId -> B の本文
   for (const e of srcEvents) {
     if (!shouldCopy(e, cfg)) continue;
-    const { title, colorId } = resolveRule(e.summary || '', rules, dflt);
+    const { title, label } = resolveRule(e.summary || '', rules, dflt);
     if (title === SKIP) continue;
-    want.set(e.id, toTarget(e, title, cfg.owner, colorId));
+    want.set(e.id, toTarget(e, title, cfg.owner, label));
   }
 
   const ops = { insert: [], update: [], remove: [] };
@@ -55,7 +55,7 @@ function shouldCopy(e, cfg) {
   return true; // 参加者なし・自分が主催の予定は転記する
 }
 
-function toTarget(e, title, owner, colorId) {
+function toTarget(e, title, owner, label) {
   // description・location・attendees・conferenceData・attachments は送らない
   return {
     summary: title,
@@ -64,8 +64,8 @@ function toTarget(e, title, owner, colorId) {
     transparency: 'opaque',
     reminders: { useDefault: false, overrides: [] },
     extendedProperties: { private: { syncSrc: e.id, syncOwner: owner } },
-    // 付けないとカレンダーの色。update は全体を置き換えるので外れる
-    ...(colorId ? { colorId } : {}),
+    // 予定の色は B のラベルで付ける。付けないとカレンダーの色。update は全体を置き換えるので外れる
+    ...(label ? { eventLabelId: label } : {}),
   };
 }
 
@@ -79,10 +79,10 @@ function timeKey_(t) {
   return t.date ? `D${t.date}` : `T${Date.parse(t.dateTime)}`;
 }
 
-/** タイトル・色・開始・終了だけを比べる。時刻は絶対時刻で比べ、表記の違い（+09:00 と Z）を無視する。 */
+/** タイトル・色（ラベル）・開始・終了だけを比べる。時刻は絶対時刻で比べ、表記の違い（+09:00 と Z）を無視する。 */
 function same(d, w) {
   return (d.summary || '') === w.summary
-    && (d.colorId || '') === (w.colorId || '')
+    && (d.eventLabelId || '') === (w.eventLabelId || '')
     && timeKey_(d.start) === timeKey_(w.start)
     && timeKey_(d.end) === timeKey_(w.end);
 }

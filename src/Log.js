@@ -19,7 +19,13 @@ function writeLog_({ reason, n = { insert: 0, update: 0, remove: 0 }, done, erro
   const text = [error, errors.join('\n'), detail].filter(Boolean).join('\n');
   sheet.appendRow([new Date(), reason, n.insert, n.update, n.remove, result, text.slice(0, CELL_MAX)]);
   const excess = sheet.getLastRow() - 1 - LOG_MAX_ROWS;
-  if (excess > 0) sheet.deleteRows(2, excess);
+  if (excess > 0) {
+    // 行を消すと条件付き書式の範囲が縮むので、値だけを上へ詰めて末尾を空にする
+    const cols = LOG_HEADER.length;
+    const keep = sheet.getRange(2 + excess, 1, LOG_MAX_ROWS, cols).getValues();
+    sheet.getRange(2, 1, LOG_MAX_ROWS, cols).setValues(keep);
+    sheet.getRange(2 + LOG_MAX_ROWS, 1, excess, cols).clearContent();
+  }
 }
 
 function getOrCreateLogSheet_() {

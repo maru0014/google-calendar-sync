@@ -10,30 +10,77 @@ const RULE_METHODS = ['部分一致', '完全一致', '正規表現'];
 // 照合する文字列は切らない（切ると #SKIP の規則が長いタイトルで外れ、隠すはずの予定が B に出る）
 const NESTED_QUANTIFIER = /\([^()]*[+*}][^()]*\)\s*(?:[+*]|\{\d+,)/;
 
-// Google カレンダーの予定の色（events.colorId）。名前は日本語 UI の表示名
-const EVENT_COLORS = [
-  { id: '1', name: 'ラベンダー', hex: '#7986cb' },
-  { id: '2', name: 'セージ', hex: '#33b679' },
-  { id: '3', name: 'ブドウ', hex: '#8e24aa' },
-  { id: '4', name: 'フラミンゴ', hex: '#e67c73' },
-  { id: '5', name: 'バナナ', hex: '#f6bf26' },
-  { id: '6', name: 'ミカン', hex: '#f4511e' },
-  { id: '7', name: 'ピーコック', hex: '#039be5' },
-  { id: '8', name: 'グラファイト', hex: '#616161' },
-  { id: '9', name: 'ブルーベリー', hex: '#3f51b5' },
-  { id: '10', name: 'バジル', hex: '#0b8043' },
-  { id: '11', name: 'トマト', hex: '#d50000' },
+// 「色」シートの初期値。B に最初からあるラベル（予定の色）24 色の hex。名前は 11 色だけ日本語 UI の表示名を入れ、
+// 残りは空欄にしておく（名前が空の行は使わない）
+const DEFAULT_COLORS = [
+  ['ラベンダー', '#7986cb'], ['セージ', '#33b679'], ['ブドウ', '#8e24aa'], ['フラミンゴ', '#e67c73'],
+  ['バナナ', '#f6bf26'], ['ミカン', '#f4511e'], ['ピーコック', '#039be5'], ['グラファイト', '#616161'],
+  ['ブルーベリー', '#3f51b5'], ['バジル', '#0b8043'], ['トマト', '#d50000'],
+  ['', '#ad1457'], ['', '#d81b60'], ['', '#ef6c00'], ['', '#f09300'], ['', '#e4c441'], ['', '#c0ca33'],
+  ['', '#7cb342'], ['', '#009688'], ['', '#4285f4'], ['', '#b39ddb'], ['', '#9e69af'], ['', '#795548'],
+  ['', '#a79b8e'],
 ];
+const HEX = /^#[0-9a-f]{6}$/i;
 
 /**
- * 色の名前を colorId に変える。空ならカレンダーの色（null）。知らない名前なら undefined。
+ * 「色」シートの行（見出しを除く）を、名前から hex（小文字）への対応にする。名前が空の行は使わない。
+ * @param {Array<Array<*>>} rows [名前, hex]
+ * @return {{palette: Map<string, string>, errors: Array<string>}}
+ */
+function parseColors(rows) {
+  const palette = new Map();
+  const errors = [];
+  rows.forEach(([rawName, rawHex], i) => {
+    const rowNo = i + 2;
+    const name = String(rawName ?? '').trim();
+    const hex = String(rawHex ?? '').trim().toLowerCase();
+    if (name === '') return;
+    if (!HEX.test(hex)) { errors.push(`「色」${rowNo} 行目: hex は #RRGGBB の形で書いてください（${rawHex}）`); return; }
+    if (palette.has(name)) { errors.push(`「色」${rowNo} 行目: 名前「${name}」が重複しています`); return; }
+    palette.set(name, hex);
+  });
+  return { palette, errors };
+}
+
+/**
+ * 色の名前を hex に変える。空ならカレンダーの色（null）。「色」シートにない名前なら undefined。
  * @return {string|null|undefined}
  */
-function colorIdOf(name) {
+function colorHexOf(name, palette) {
   const n = String(name ?? '').trim();
   if (n === '') return null;
-  const c = EVENT_COLORS.find((x) => x.name === n);
-  return c ? c.id : undefined;
+  return palette.get(n);
+}
+
+/**
+ * 規則と既定の色の hex を、B のラベル ID に変える。B に同じ hex のラベルがない色はエラーにする。
+ * 規則には label を書き込む。
+ * @param {Array<Object>} rules parseRules() の結果
+ * @param {?string} defaultHex 既定の色の hex（null ならカレンダーの色）
+ * @param {Array<{id: string, backgroundColor: string}>} eventLabels B の labelProperties.eventLabels
+ * @return {{defaultLabel: (string|null), errors: Array<string>}}
+ */
+function assignLabels(rules, defaultHex, eventLabels) {
+  const byHex = new Map();
+  for (const l of eventLabels || []) {
+    const hex = String(l.backgroundColor || '').toLowerCase();
+    if (!byHex.has(hex)) byHex.set(hex, l.id);
+  }
+  const errors = [];
+  const missing = (hex, where) =>
+    errors.push(`${where}: B に ${hex} の色がありません。B のオーナーに、予定の色メニューから ${hex} を独自の色として足してもらってください`);
+  for (const r of rules) {
+    r.label = null;
+    if (!r.color) continue;
+    if (byHex.has(r.color)) r.label = byHex.get(r.color);
+    else missing(r.color, `タイトル規則 ${r.row} 行目`);
+  }
+  let defaultLabel = null;
+  if (defaultHex) {
+    if (byHex.has(defaultHex)) defaultLabel = byHex.get(defaultHex);
+    else missing(defaultHex, '設定「既定の色」');
+  }
+  return { defaultLabel, errors };
 }
 
 /** 大文字小文字を区別しないときは、全角半角もそろえる（NFKC）。 */
@@ -46,9 +93,10 @@ function norm(s, caseSensitive) {
  * シートの行（見出しを除く）を規則に変換する。
  * @param {Array<Array<*>>} rows [有効, 照合方法, パターン, 変換後タイトル, 色]
  * @param {boolean} caseSensitive
+ * @param {Map<string, string>} [palette] parseColors() の palette
  * @return {{rules: Array<Object>, errors: Array<string>}}
  */
-function parseRules(rows, caseSensitive) {
+function parseRules(rows, caseSensitive, palette = new Map()) {
   const rules = [];
   const errors = [];
   rows.forEach((row, i) => {
@@ -63,9 +111,9 @@ function parseRules(rows, caseSensitive) {
     if (!RULE_METHODS.includes(method)) { errors.push(`${rowNo} 行目: 照合方法が不正です（${method}）`); return; }
     if (pattern === '') { errors.push(`${rowNo} 行目: パターンが空です`); return; }
     if (output.trim() === '') { errors.push(`${rowNo} 行目: 変換後タイトルが空です`); return; }
-    const colorId = colorIdOf(colorName);
-    if (colorId === undefined) { errors.push(`${rowNo} 行目: 色の名前が不正です（${colorName}）`); return; }
-    const rule = { row: rowNo, method, output, colorId, cs: caseSensitive };
+    const color = colorHexOf(colorName, palette);
+    if (color === undefined) { errors.push(`${rowNo} 行目: 色「${colorName}」が「色」シートにありません`); return; }
+    const rule = { row: rowNo, method, output, color, label: null, cs: caseSensitive };
     if (method === '正規表現') {
       if (NESTED_QUANTIFIER.test(pattern)) {
         errors.push(`${rowNo} 行目: 量指定子の入れ子（例: (a+)+）は処理が止まるおそれがあるため使えません`);
@@ -86,24 +134,24 @@ function parseRules(rows, caseSensitive) {
 }
 
 /**
- * 上から照合し、最初に当たった規則のタイトルと色を返す。どれにも当たらなければ既定のタイトルと色。
- * 規則の色が空なら既定の色を使う。#SKIP のときは title が SKIP になる。
- * @param {{title: string, colorId: (string|null)}} dflt
- * @return {{title: string, colorId: (string|null)}}
+ * 上から照合し、最初に当たった規則のタイトルとラベル ID を返す。どれにも当たらなければ既定のタイトルとラベル。
+ * 規則の色が空なら既定のラベルを使う。#SKIP のときは title が SKIP になる。
+ * @param {{title: string, label: (string|null)}} dflt
+ * @return {{title: string, label: (string|null)}}
  */
 function resolveRule(title, rules, dflt) {
   for (const r of rules) {
     const out = matchRule(r, title);
     if (out === null) continue;
-    if (out.trim() === SKIP) return { title: SKIP, colorId: null };
-    return { title: out, colorId: r.colorId || dflt.colorId };
+    if (out.trim() === SKIP) return { title: SKIP, label: null };
+    return { title: out, label: r.label || dflt.label };
   }
-  return { title: dflt.title, colorId: dflt.colorId };
+  return { title: dflt.title, label: dflt.label };
 }
 
 /** タイトルだけを返す（resolveRule の簡易版）。 */
 function applyRules(title, rules, defaultTitle) {
-  return resolveRule(title, rules, { title: defaultTitle, colorId: null }).title;
+  return resolveRule(title, rules, { title: defaultTitle, label: null }).title;
 }
 
 function matchRule(r, title) {

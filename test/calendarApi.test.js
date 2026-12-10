@@ -18,3 +18,16 @@ test('isGone_: ステータスがなければ決まった文面だけを認め�
   assert.equal(g.isGone_(e('Forbidden: the event was deleted by someone')), false);
   assert.equal(g.isGone_(e('Rate Limit Exceeded')), false);
 });
+
+test('windowFrom_: 今日 0 時の pastDays 日前から days 日後まで', () => {
+  const today = new Date('2026-12-11T00:00:00+09:00');
+  assert.deepEqual({ ...g.windowFrom_(today, 30, 90) }, {
+    timeMin: '2026-11-10T15:00:00.000Z',
+    timeMax: '2027-03-10T15:00:00.000Z',
+  });
+});
+
+test('windowFrom_: pastDays が 0 なら今日 0 時から', () => {
+  const today = new Date('2026-12-11T00:00:00+09:00');
+  assert.equal(g.windowFrom_(today, 0, 90).timeMin, '2026-12-10T15:00:00.000Z');
+});
