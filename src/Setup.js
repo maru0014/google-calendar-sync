@@ -50,7 +50,15 @@ function initSheets() {
     rules.getRange('B2:B200').setDataValidation(
       SpreadsheetApp.newDataValidation().requireValueInList(RULE_METHODS, true).build());
     rules.getRange('E2:E200').setDataValidation(colorValidation_());
-    rules.getRange('A2:E2').setValues([[false, '部分一致', '定例', '打ち合わせ', '']]);
+    // 見本。どれも無効で入れる。先に当たった規則が勝つので、除外（#SKIP）を上に置く。
+    const samples = [
+      [false, '部分一致', '私用', '#SKIP', '', '例: 「私用」を含む予定は B に出さない（除外の規則は上に書く）'],
+      [false, '部分一致', '在宅', '在宅勤務', '', '例: 「在宅: 見積書の作成」→ 在宅勤務'],
+      [false, '部分一致', '移動', '移動中', '', '例: 「A社へ移動」→ 移動中'],
+      [false, '部分一致', '定例', '会議', '', '例: 「A社 定例」→ 会議'],
+      [false, '部分一致', '懇親会', '飲み会', '', '例: 「開発部 懇親会」→ 飲み会'],
+    ];
+    rules.getRange(2, 1, samples.length, samples[0].length).setValues(samples);
   }
 
   getOrCreateLogSheet_();
