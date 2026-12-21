@@ -1,6 +1,7 @@
 {
   "name": "google-calendar-sync",
   "private": true,
+  "license": "MIT",
   "description": "Google カレンダー A の予定を、詳細を落として B へ一方向同期する GAS",
   "scripts": {
     "test": "node --test",

@@ -28,6 +28,8 @@ test/                node でのテスト（GAS の API を使わない部分）
 plans/               実装計画（HTML）
 .github/workflows/   GitHub Actions（push と PR でテストを回す）
 CHANGELOG.md         変更履歴
+.clasp.json.example  clasp の設定の見本（.clasp.json は追跡しない）
+LICENSE              MIT License
 ```
 
 ## 初期設定
@@ -42,6 +44,17 @@ CHANGELOG.md         変更履歴
 
 ### 2. A 側（A のアカウントで操作）
 
+スクリプトを入れる方法は 2 つあります。どちらでも、そのあとの手順は同じです。
+
+#### テンプレートをコピーする（コードを触らない）
+
+1. A のアカウントで [テンプレートをコピー](https://docs.google.com/spreadsheets/d/182eeXWc0dI-qpqqHZes8a855ZOMm854mGJODhudmKxU/copy) を開き、「コピーを作成」を押します。スプレッドシートと、ひも付いたスクリプトが自分の Drive にできます。
+2. 次の「接続設定」へ進みます。
+
+テンプレートの中身は [こちら](https://docs.google.com/spreadsheets/d/182eeXWc0dI-qpqqHZes8a855ZOMm854mGJODhudmKxU/edit) で先に確かめられます。コピーには、作者の接続設定・ログ・トリガーは入っていません。
+
+#### clasp で入れる（コードを直したい人向け）
+
 1. https://script.google.com/home/usersettings で「Google Apps Script API」をオンにします。
 2. clasp に A のアカウントでログインします。
 
@@ -49,11 +62,15 @@ CHANGELOG.md         変更履歴
    clasp login
    ```
 
-3. 使うスプレッドシートとスクリプトは作成済みです。`.clasp.json` にスクリプト ID が入っています。
-   - スプレッドシート: https://docs.google.com/spreadsheets/d/YOUR_ID/edit
-   - スクリプト: https://script.google.com/home/projects/YOUR_ID/edit
+3. スプレッドシートと、ひも付いたスクリプトを作ります。`.clasp.json` ができ、`src/appsscript.json` は上書きされるので、`git restore` で戻します。`.clasp.json` は Git で追跡しません（見本は `.clasp.json.example`）。
 
-   スクリプトはこのスプレッドシートにひも付いている（拡張機能 → Apps Script から開いた）必要があります。作り直すときは `clasp create --type sheets --rootDir src` を使い、上書きされた `src/appsscript.json` を `git restore` で戻します。
+   ```powershell
+   clasp create --type sheets --title "Googleカレンダー同期" --rootDir src
+   ```
+
+   ```powershell
+   git restore src/appsscript.json
+   ```
 
 4. コードを送ります。
 
@@ -61,7 +78,11 @@ CHANGELOG.md         変更履歴
    clasp push
    ```
 
-5. スプレッドシートを開き直し、メニュー「同期 → 接続設定…」を開きます。初回は権限の承認を求められます。
+5. スプレッドシートを開き直し、メニュー「同期 → シートを初期化」を実行します。5 枚のシートができます。
+
+#### 接続設定
+
+1. スプレッドシートのメニュー「同期 → 接続設定…」を開きます。初回は権限の承認を求められます。個人の Gmail アカウントでは「このアプリは Google で確認されていません」と出ます。自分の Drive にあるスクリプトを自分で動かすだけなので、「詳細」→「（安全ではないページ）に移動」で進めます。
    - A（同期元）と B（同期先）のカレンダー ID を入れます。一覧から選ぶか、ID を貼り付けます。
    - DRY_RUN は最初オンのままにします（B に書かず、予定している操作をログに書くだけ）。
    - 「保存して確認」を押すと、スクリプト プロパティに保存し、続けて次を確かめて結果を表示します。足りないものは ✗ と直し方が出ます。
@@ -75,9 +96,9 @@ CHANGELOG.md         変更履歴
 
    「確認だけ」は保存せずに確かめます。目印の値 `SYNC_OWNER`（既定 `gcal-sync-a2b`）は、変えると既存のコピーを見失うのでフォームには出していません。
 
-6. メニュー「同期 → トリガー設定」を実行します。同じ確認をもう一度行い、問題があればトリガーを作らずに内容を表示します。問題がなければ、同期のトリガーを作り直し、1 回目の全件照合をします。新しいトリガーを作れてから古いものを消すので、途中で失敗しても前のトリガーは残ります。同期以外の用途で作ったトリガーには触りません。
-7. 「ログ」シートで DRY_RUN の結果（作成・更新・削除の予定）を確かめます。問題がなければ接続設定で DRY_RUN をオフにして保存し（B への書き込みテストが走ります）、メニュー「同期 → 全件再同期」を実行します。
-8. エディタの「トリガー」画面で、各トリガーの失敗通知を「すぐに通知」に変えます。
+2. メニュー「同期 → トリガー設定」を実行します。同じ確認をもう一度行い、問題があればトリガーを作らずに内容を表示します。問題がなければ、同期のトリガーを作り直し、1 回目の全件照合をします。新しいトリガーを作れてから古いものを消すので、途中で失敗しても前のトリガーは残ります。同期以外の用途で作ったトリガーには触りません。
+3. 「ログ」シートで DRY_RUN の結果（作成・更新・削除の予定）を確かめます。問題がなければ接続設定で DRY_RUN をオフにして保存し（B への書き込みテストが走ります）、メニュー「同期 → 全件再同期」を実行します。
+4. エディタの「トリガー」画面で、各トリガーの失敗通知を「すぐに通知」に変えます。
 
 ## シート
 
@@ -152,7 +173,7 @@ CHANGELOG.md         変更履歴
 
 ## 開発
 
-GitHub の非公開リポジトリ [maru0014/google-calendar-sync](https://github.com/maru0014/google-calendar-sync) で管理しています。`main` への push と PR で、GitHub Actions がテストを回します。
+[maru0014/google-calendar-sync](https://github.com/maru0014/google-calendar-sync) で公開しています。不具合の報告や提案は Issue へどうぞ。`main` への push と PR で、GitHub Actions がテストを回します。
 
 ```powershell
 npm test
@@ -181,3 +202,7 @@ GAS の API を使う部分は、テスト用カレンダー（A′・B′）と
 - 色の変更が B の既存の予定に反映されること
 - 2 つの実行の同時起動
 - メニュー「シートを初期化」と「トリガー設定」を続けて 2 回実行しても、状態が変わらないこと
+
+## ライセンスと免責
+
+[MIT License](LICENSE) です。無保証で、Google の公式ツールではありません。予定を消す・書き換える処理を含むので、最初は DRY_RUN をオンにして、同期専用の副カレンダーで試してください。
