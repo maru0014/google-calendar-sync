@@ -2,6 +2,8 @@
 
 Google カレンダー A の予定を、詳細を落としてカレンダー B へ一方向に同期する Google Apps Script です。
 
+![A の予定を、時間とタイトルだけにして B へ写す](docs/images/calendar.png)
+
 - B に残すのは、開始・終了の時刻、終日かどうか、変換後のタイトルだけです。説明・場所・参加者・Meet・添付は写しません。
 - タイトルはスプレッドシートの「タイトル規則」シートで変換します。
 - 範囲は、今日 0 時の「過去の同期日数」日前から「同期日数」日後までです（既定は今日から 90 日後まで）。範囲より前の予定には触りません。
@@ -26,6 +28,7 @@ src/                 clasp が push するのはこのフォルダだけ
   ConnectionDialog.html  接続設定のフォーム
 test/                node でのテスト（GAS の API を使わない部分）
 plans/               実装計画（HTML）
+docs/images/         README と記事の画像（見本データ）
 .github/workflows/   GitHub Actions（push と PR でテストを回す）
 CHANGELOG.md         変更履歴
 .clasp.json.example  clasp の設定の見本（.clasp.json は追跡しない）
