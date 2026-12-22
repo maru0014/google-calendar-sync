@@ -5,9 +5,9 @@
 
 const ROLE_LABEL = {
   owner: 'オーナー',
-  writer: '予定の変更',
-  reader: 'すべての予定の詳細を表示',
-  freeBusyReader: '予定の表示（時間枠のみ）',
+  writer: 'すべての予定の詳細の変更や表示ができます',
+  reader: '予定の詳細の表示',
+  freeBusyReader: '予定の表示（時間枠のみ、詳細は非表示）',
 };
 
 /** メニュー「接続設定…」。 */
@@ -132,7 +132,7 @@ function checkConnection_(c) {
   if (a.error) {
     add('A の読み取り', 'ng', `A のカレンダーを開けません。ID が正しいか、このアカウントに共有されているかを確かめてください。（${a.error}）`);
   } else if (!hasAccess(a.role, 'read')) {
-    add('A の読み取り', 'ng', `「${a.name}」への権限が「${roleLabel_(a.role)}」です。予定のタイトルを読むには「すべての予定の詳細を表示」以上が必要です。`);
+    add('A の読み取り', 'ng', `「${a.name}」への権限が「${roleLabel_(a.role)}」です。予定のタイトルを読むには「予定の詳細の表示」以上が必要です。`);
   } else {
     add('A の読み取り', 'ok', `「${a.name}」を読めます（権限: ${roleLabel_(a.role)}）。`);
   }
@@ -140,9 +140,9 @@ function checkConnection_(c) {
   const b = probeAccess_(c.targetId);
   let bWritable = false;
   if (b.error) {
-    add('B の書き込み権限', 'ng', `B のカレンダーを開けません。B のオーナーに、このアカウントへ「予定の変更」権限で共有してもらってください。（${b.error}）`);
+    add('B の書き込み権限', 'ng', `B のカレンダーを開けません。B のオーナーに、このアカウントへ「すべての予定の詳細の変更や表示ができます」の権限で共有してもらってください。（${b.error}）`);
   } else if (!hasAccess(b.role, 'write')) {
-    add('B の書き込み権限', 'ng', `「${b.name}」への権限が「${roleLabel_(b.role)}」です。B のオーナーに「予定の変更」権限へ上げてもらってください。`);
+    add('B の書き込み権限', 'ng', `「${b.name}」への権限が「${roleLabel_(b.role)}」です。B のオーナーに「すべての予定の詳細の変更や表示ができます」の権限へ上げてもらってください。`);
   } else {
     bWritable = true;
     add('B の書き込み権限', 'ok', `「${b.name}」に書き込めます（権限: ${roleLabel_(b.role)}）。`);

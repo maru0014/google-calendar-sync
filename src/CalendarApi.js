@@ -41,7 +41,7 @@ function listTarget_(cfg, { timeMin, timeMax }) {
   });
 }
 
-/** カレンダーに定義された予定の色（ラベル）。「予定の変更」権限でも読める。 */
+/** カレンダーに定義された予定の色（ラベル）。予定を変更できる権限（writer）でも読める。 */
 function listLabels_(calendarId) {
   return withRetry_(() => Calendar.Calendars.get(calendarId).labelProperties?.eventLabels || []);
 }
